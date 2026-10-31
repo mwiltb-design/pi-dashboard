@@ -122,12 +122,32 @@ export function SettingsView({ revision }: { revision: string }) {
 }
 
 export function ExecutionView({
+  chat,
+  chatOpen,
+  onChatOpenChange,
+  chatPosition,
+  onChatPositionChange,
   onOpenSession,
   onGuidePi,
 }: {
+  chat?: PiChatController
+  chatOpen?: boolean
+  onChatOpenChange?: (open: boolean) => void
+  chatPosition?: FilesChatPosition | null
+  onChatPositionChange?: (position: FilesChatPosition | null) => void
   onOpenSession: (sessionId: string) => void
   onGuidePi: (prompt: string) => void
 }) {
-  return <ExecutionBrowser onOpenSession={onOpenSession} onGuidePi={onGuidePi} />
+  return (
+    <ExecutionBrowser
+      chat={chat}
+      chatOpen={chatOpen}
+      onChatOpenChange={onChatOpenChange}
+      chatPosition={chatPosition}
+      onChatPositionChange={onChatPositionChange}
+      onOpenSession={onOpenSession}
+      onGuidePi={onGuidePi}
+    />
+  )
 }
 

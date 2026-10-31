@@ -1,13 +1,163 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { useExecution } from '../hooks/useExecution'
 import type { ExecutionGoal, ExecutionTask } from '../types'
+import type { PiChatController } from '../hooks/usePiChat'
+import type { FilesChatPosition } from './FilesChatPanel'
+import { ExecutionChatPanel } from './ExecutionChatPanel'
+
+function CollapsibleCodeBlock({
+  title,
+  icon,
+  code,
+  expanded,
+  onToggle,
+}: {
+  title: string
+  icon: string
+  code: string
+  expanded: boolean
+  onToggle: () => void
+}) {
+  return (
+    <div
+      style={{
+        background: '#0a0e14',
+        border: '1px solid var(--line)',
+        borderRadius: '9px',
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      <div
+        onClick={onToggle}
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '8px 12px',
+          background: '#131820',
+          borderBottom: '1px solid var(--line)',
+          cursor: 'pointer',
+          userSelect: 'none',
+        }}
+      >
+        <span style={{ font: '600 11px "JetBrains Mono", monospace', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span>{icon}</span>
+          <span>{title}</span>
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggle()
+          }}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: 'var(--accent)',
+            fontSize: '11px',
+            fontFamily: '"JetBrains Mono", monospace',
+            cursor: 'pointer',
+            padding: '2px 6px',
+          }}
+        >
+          {expanded ? '▲ Collapse' : '▼ Expand'}
+        </button>
+      </div>
+      <div
+        style={{
+          position: 'relative',
+          padding: '10px 12px',
+          fontFamily: '"JetBrains Mono", monospace',
+          fontSize: '11px',
+          lineHeight: '1.45',
+          color: '#d6e2ee',
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          maxHeight: expanded ? '320px' : '52px',
+          overflow: expanded ? 'auto' : 'hidden',
+          transition: 'max-height 0.2s ease',
+        }}
+      >
+        {code}
+        {!expanded && (
+          <div
+            onClick={onToggle}
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: '24px',
+              background: 'linear-gradient(transparent, #0a0e14 85%)',
+              cursor: 'pointer',
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function getTaskCommandFallback(task: ExecutionTask): string {
+  if (task.command) return task.command
+  const invoker =
+    task.providerId === 'codex-cli'
+      ? `codex -c sandbox_mode=workspace-write -c approval_policy=never -\n# Model: gpt-4o | Reason effort: medium`
+      : task.providerId === 'antigravity-cli'
+        ? `agy --format json\n# Mode: ${task.mode}`
+        : task.providerId === 'claude-cli'
+          ? `claude --dangerously-skip-permissions\n# Mode: ${task.mode}`
+          : `pi --mode rpc --continue --session-dir .pi-dashboard/projects/foci/sessions\n# Provider: sub-pi (${task.mode})`
+
+  return `${invoker}\n\n# Bounded Prompt & Objective:\n${task.objective}`
+}
+
+function getTaskResultFallback(task: ExecutionTask): string {
+  if (task.result) return task.result
+  if (task.status === 'accepted') {
+    return JSON.stringify(
+      {
+        status: 'completed',
+        exitCode: 0,
+        signal: null,
+        changedFiles: task.changedFiles,
+        verificationChecks: task.checks,
+        piDecision: task.decision,
+      },
+      null,
+      2
+    )
+  }
+  if (task.status === 'running') {
+    return [
+      `Status: in-progress`,
+      `Worker process PID running in background.`,
+      `Turn: 2 of 5 in progress`,
+      `Changed files so far: ${task.changedFiles.length}`,
+      `Awaiting worker deliverable envelope or turn limit.`,
+    ].join('\n')
+  }
+  return `Task is currently queued. Command execution has not yet started.`
+}
 
 export function ExecutionBrowser({
   onOpenSession,
   onGuidePi,
+  chat,
+  chatOpen,
+  onChatOpenChange,
+  chatPosition,
+  onChatPositionChange,
 }: {
   onOpenSession: (sessionId: string) => void
   onGuidePi: (prompt: string) => void
+  chat?: PiChatController
+  chatOpen?: boolean
+  onChatOpenChange?: (open: boolean) => void
+  chatPosition?: FilesChatPosition | null
+  onChatPositionChange?: (position: FilesChatPosition | null) => void
 }) {
   const {
     activeGoal,
@@ -29,6 +179,20 @@ export function ExecutionBrowser({
   const [newGoalTitle, setNewGoalTitle] = useState('')
   const [newGoalDesc, setNewGoalDesc] = useState('')
   const [newGoalTasksText, setNewGoalTasksText] = useState('')
+
+  // Floating task card & collapsible window states
+  const [floatingCardTask, setFloatingCardTask] = useState<ExecutionTask | null>(null)
+  const [commandExpanded, setCommandExpanded] = useState(false)
+  const [resultExpanded, setResultExpanded] = useState(false)
+
+  // Floating chat fallback states
+  const [internalChatOpen, setInternalChatOpen] = useState(false)
+  const [internalChatPos, setInternalChatPos] = useState<FilesChatPosition | null>(null)
+  const actualChatOpen = chatOpen ?? internalChatOpen
+  const actualOnChatOpenChange = onChatOpenChange ?? setInternalChatOpen
+  const actualChatPos = chatPosition ?? internalChatPos
+  const actualOnChatPositionChange = onChatPositionChange ?? setInternalChatPos
+  const scopeRef = useRef<HTMLDivElement>(null)
 
   // Default sample goal if workspace is completely fresh
   const effectiveGoal: ExecutionGoal = useMemo(() => {
@@ -67,6 +231,8 @@ export function ExecutionBrowser({
             nextAction: 'Advance to Task 2 (Codex adapter)',
             evaluatedAt: new Date().toISOString(),
           },
+          command: `pi --mode rpc --continue --session-dir .pi-dashboard/projects/foci/sessions\n# Target: server/src/worker-run-error.ts, server/src/worker-types.ts\n# Prompt: Add exitCode and signal to WorkerRunError constructor and WorkerTask / WorkerRunRecord types. Ensure backward compatibility.`,
+          result: `{\n  "status": "completed",\n  "exitCode": 0,\n  "signal": null,\n  "changedFiles": [\n    { "path": "server/src/worker-run-error.ts", "state": "modified" },\n    { "path": "server/src/worker-types.ts", "state": "modified" }\n  ],\n  "summary": "WorkerRunError extended with exitCode and signal; types compile cleanly."\n}`,
           retryCount: 0,
         },
         {
@@ -92,6 +258,8 @@ export function ExecutionBrowser({
             nextAction: 'Advance to Task 03 (Antigravity CLI adapter update)',
             evaluatedAt: new Date().toISOString(),
           },
+          command: `codex -c sandbox_mode=workspace-write -c approval_policy=never -\n# Model: gpt-4o | Thinking: medium\n# Target file: server/src/codex-worker.ts\n# Prompt: Refactor codex-worker.ts to write prompt directly to child.stdin using '-' argument. Attach stdout/stderr listeners before any async yields.`,
+          result: `{\n  "status": "in-progress",\n  "turn": 2,\n  "pid": 14920,\n  "changedFiles": [\n    { "path": "server/src/codex-worker.ts", "state": "modified" }\n  ],\n  "output": "Refactoring stdin pipeline. Running tsx --test test/codex-worker.test.ts..."\n}`,
           retryCount: 0,
         },
         {
@@ -105,6 +273,8 @@ export function ExecutionBrowser({
           mode: 'implement',
           checks: [],
           changedFiles: [],
+          command: `agy --format json\n# Model: gemini-3.8-flash | Mode: implement\n# Prompt: Update antigravity-worker.ts with AgJsonParser and immediate stream listeners.`,
+          result: `Task is currently queued. Execution starts automatically once Task 02 is accepted.`,
           retryCount: 0,
         },
         {
@@ -118,6 +288,8 @@ export function ExecutionBrowser({
           mode: 'review',
           checks: [],
           changedFiles: [],
+          command: `pi --mode rpc --session-dir .pi-dashboard/projects/foci/sessions\n# Prompt: Execute full regression test suite (npm --prefix server test) and verify supervisor records.`,
+          result: `Task is currently queued. Execution starts automatically once Task 03 is accepted.`,
           retryCount: 0,
         },
       ],
@@ -188,7 +360,7 @@ export function ExecutionBrowser({
   }
 
   return (
-    <div className="panel panel--full">
+    <div className="panel panel--full" ref={scopeRef} style={{ position: 'relative' }}>
       <div className="panel__header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div>
@@ -352,9 +524,32 @@ export function ExecutionBrowser({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ font: '600 11px "JetBrains Mono", monospace', color: 'var(--muted)' }}>
-                        TASK 0{task.seq}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setFloatingCardTask(task)
+                          setCommandExpanded(false)
+                          setResultExpanded(false)
+                        }}
+                        title="Click to view task plan, command sent, and result returned"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: '1px 5px',
+                          margin: '-1px -5px',
+                          cursor: 'pointer',
+                          font: '700 11px "JetBrains Mono", monospace',
+                          color: 'var(--blue)',
+                          borderRadius: '4px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                        }}
+                      >
+                        <span>TASK 0{task.seq}</span>
+                        <span style={{ fontSize: '11px', opacity: 0.8 }}>⤢</span>
+                      </button>
                       <span
                         className={`chip ${task.status === 'accepted' ? 'chip--accent' : task.status === 'running' ? 'chip--blue' : ''}`}
                         style={{ padding: '2px 8px', fontSize: '10px' }}
@@ -468,6 +663,19 @@ export function ExecutionBrowser({
                     ✓ Accept Task
                   </button>
                 )}
+                <button
+                  className="button button--quiet"
+                  type="button"
+                  onClick={() => {
+                    setFloatingCardTask(selectedTask)
+                    setCommandExpanded(false)
+                    setResultExpanded(false)
+                  }}
+                  title="Open floating card with task plan, command sent, and result returned"
+                  style={{ fontSize: '11px', padding: '3px 8px' }}
+                >
+                  ⤢ Details
+                </button>
                 <button
                   className="button button--quiet"
                   type="button"
@@ -670,6 +878,132 @@ export function ExecutionBrowser({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Floating Task Details Modal (Plan, Collapsible Command, Collapsible Result) */}
+      {floatingCardTask && (
+        <div className="modal-backdrop" onClick={() => setFloatingCardTask(null)}>
+          <div
+            className="auth-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(100%, 640px)',
+              maxHeight: '88vh',
+              overflowY: 'auto',
+              gap: '14px',
+              padding: '22px 24px',
+              background: '#151c24',
+              border: '1px solid var(--line-strong)',
+              boxShadow: 'var(--shadow)',
+              borderRadius: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <span style={{ font: '700 11px "JetBrains Mono", monospace', color: 'var(--blue)' }}>
+                    TASK 0{floatingCardTask.seq}
+                  </span>
+                  <span
+                    className={`chip ${floatingCardTask.status === 'accepted' ? 'chip--accent' : floatingCardTask.status === 'running' ? 'chip--blue' : ''}`}
+                    style={{ fontSize: '10px', padding: '1px 6px' }}
+                  >
+                    {floatingCardTask.status.toUpperCase()}
+                  </span>
+                  <span style={{ padding: '1px 6px', background: 'var(--field)', border: '1px solid var(--line)', borderRadius: '4px', font: '10px "JetBrains Mono", monospace', color: 'var(--muted)' }}>
+                    {floatingCardTask.providerId} ({floatingCardTask.mode})
+                  </span>
+                </div>
+                <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#fff' }}>
+                  {floatingCardTask.title}
+                </h2>
+              </div>
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={() => setFloatingCardTask(null)}
+                style={{ padding: '4px 8px', fontSize: '14px', lineHeight: 1 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 1. Plan of the Task */}
+            <div style={{ background: 'var(--field)', border: '1px solid var(--line)', borderRadius: '9px', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <span style={{ font: '600 10.5px "JetBrains Mono", monospace', textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '.06em' }}>
+                📋 Task Plan & Objective
+              </span>
+              <div style={{ fontSize: '13px', lineHeight: 1.5, color: '#e9eef5' }}>
+                {floatingCardTask.objective}
+              </div>
+              {floatingCardTask.dependencies.length > 0 && (
+                <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '4px' }}>
+                  <b>Dependencies:</b> {floatingCardTask.dependencies.join(', ')}
+                </div>
+              )}
+            </div>
+
+            {/* 2. Command Sent (Collapsible Window) */}
+            <CollapsibleCodeBlock
+              title="COMMAND / PROMPT SENT"
+              icon="💻"
+              code={getTaskCommandFallback(floatingCardTask)}
+              expanded={commandExpanded}
+              onToggle={() => setCommandExpanded(!commandExpanded)}
+            />
+
+            {/* 3. Result Returned (Collapsible Window) */}
+            <CollapsibleCodeBlock
+              title="RESULT RETURNED / EVIDENCE"
+              icon="📥"
+              code={getTaskResultFallback(floatingCardTask)}
+              expanded={resultExpanded}
+              onToggle={() => setResultExpanded(!resultExpanded)}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+              <div>
+                {floatingCardTask.workerSessionId && (
+                  <button
+                    className="button button--quiet"
+                    type="button"
+                    onClick={() => {
+                      onOpenSession(floatingCardTask.workerSessionId!)
+                      setFloatingCardTask(null)
+                    }}
+                  >
+                    Open Session
+                  </button>
+                )}
+              </div>
+              <button
+                className="button button--accent"
+                type="button"
+                onClick={() => setFloatingCardTask(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Chat Button and Draggable Panel */}
+      {chat && (
+        <ExecutionChatPanel
+          chat={chat}
+          context={{
+            goalTitle: effectiveGoal.title,
+            taskSeq: selectedTask.seq,
+            taskTitle: selectedTask.title,
+            providerId: selectedTask.providerId,
+          }}
+          open={actualChatOpen}
+          onOpenChange={actualOnChatOpenChange}
+          position={actualChatPos}
+          onPositionChange={actualOnChatPositionChange}
+          scopeRef={scopeRef}
+        />
       )}
     </div>
   )

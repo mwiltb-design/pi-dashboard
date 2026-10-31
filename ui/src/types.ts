@@ -87,6 +87,8 @@ export interface ExecutionTask {
   workerTaskId?: string
   workerRunId?: string
   workerSessionId?: string
+  command?: string
+  result?: string
   checks: ExecutionCheck[]
   changedFiles: Array<{ path: string; state: string }>
   decision?: ExecutionDecision

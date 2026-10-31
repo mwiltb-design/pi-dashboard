@@ -72,6 +72,8 @@ function DashboardApp({ config }: { config: DashboardConfig }) {
   const [filesChatOpen, setFilesChatOpen] = useState(false)
   const [filesChatPosition, setFilesChatPosition] = useState<FilesChatPosition | null>(null)
   const [fileChatContext, setFileChatContext] = useState<FileChatContext>()
+  const [executionChatOpen, setExecutionChatOpen] = useState(false)
+  const [executionChatPosition, setExecutionChatPosition] = useState<FilesChatPosition | null>(null)
   const chat = usePiChat()
   const pluginRegistry = usePlugins(config.features.includes('plugins'))
   const activePlugin = pluginRegistry.plugins.find((plugin) => plugin.id === pluginId && plugin.enabled)
@@ -225,7 +227,15 @@ function DashboardApp({ config }: { config: DashboardConfig }) {
                     : view === 'workers'
                       ? <WorkersView onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }} />
                     : view === 'execution'
-                      ? <ExecutionView onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }} onGuidePi={(prompt) => { if (chat.newSessionWithPrompt(prompt)) navigate('chat') }} />
+                      ? <ExecutionView
+                          chat={chat}
+                          chatOpen={executionChatOpen}
+                          onChatOpenChange={setExecutionChatOpen}
+                          chatPosition={executionChatPosition}
+                          onChatPositionChange={setExecutionChatPosition}
+                          onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }}
+                          onGuidePi={(prompt) => { if (chat.newSessionWithPrompt(prompt)) navigate('chat') }}
+                        />
                     : ActiveView && <ActiveView />}
           {!activePlugin && !pluginsPage && view === 'terminal' && <TerminalCommandGuide />}
         </div>
