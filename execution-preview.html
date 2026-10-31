@@ -651,6 +651,111 @@
       font-size: 12.5px;
       color: var(--text);
     }
+    .files-chat-launcher {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      min-width: 80px;
+      padding: 9px 16px;
+      z-index: 40;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      border-radius: 99px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .task-seq-btn {
+      all: unset;
+      cursor: pointer;
+      font: 700 11px 'JetBrains Mono', monospace;
+      color: var(--blue);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .task-seq-btn:hover {
+      text-decoration: underline;
+    }
+
+    .collapsible-box {
+      background: #0a0e14;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .collapsible-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      background: #131820;
+      border-bottom: 1px solid var(--line);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .collapsible-content {
+      position: relative;
+      padding: 10px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #d6e2ee;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 52px;
+      overflow: hidden;
+      transition: max-height 0.2s ease;
+    }
+
+    .collapsible-content.is-expanded {
+      max-height: 320px;
+      overflow-y: auto;
+    }
+
+    .collapsible-fade {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 24px;
+      background: linear-gradient(transparent, #0a0e14 85%);
+      cursor: pointer;
+    }
+
+    .collapsible-content.is-expanded .collapsible-fade {
+      display: none;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      padding: 16px;
+    }
+
+    .floating-task-card {
+      width: min(100%, 640px);
+      max-height: 88vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 22px 24px;
+      background: #151c24;
+      border: 1px solid var(--line-strong);
+      box-shadow: var(--shadow);
+      border-radius: 14px;
+    }
   </style>
 </head>
 <body>
@@ -802,7 +907,7 @@
 
                   <div class="task-card">
                     <div class="task-card-top">
-                      <span class="task-seq">TASK 01</span>
+                      <button type="button" class="task-seq-btn" onclick="openTaskModal(1)" title="Click to view task plan, command sent, and result returned">TASK 01 ⤢</button>
                       <span class="chip chip--accent" style="padding: 2px 8px; font-size: 10px;">✓ Accepted</span>
                     </div>
                     <div class="task-title">
@@ -817,7 +922,7 @@
 
                   <div class="task-card is-active">
                     <div class="task-card-top">
-                      <span class="task-seq">TASK 02</span>
+                      <button type="button" class="task-seq-btn" onclick="openTaskModal(2)" title="Click to view task plan, command sent, and result returned">TASK 02 ⤢</button>
                       <span class="chip chip--blue" style="padding: 2px 8px; font-size: 10px;">● Checking</span>
                     </div>
                     <div class="task-title">
@@ -832,7 +937,7 @@
 
                   <div class="task-card">
                     <div class="task-card-top">
-                      <span class="task-seq">TASK 03</span>
+                      <button type="button" class="task-seq-btn" onclick="openTaskModal(3)" title="Click to view task plan, command sent, and result returned">TASK 03 ⤢</button>
                       <span class="chip" style="padding: 2px 8px; font-size: 10px;">Queued</span>
                     </div>
                     <div class="task-title">
@@ -846,7 +951,7 @@
 
                   <div class="task-card">
                     <div class="task-card-top">
-                      <span class="task-seq">TASK 04</span>
+                      <button type="button" class="task-seq-btn" onclick="openTaskModal(4)" title="Click to view task plan, command sent, and result returned">TASK 04 ⤢</button>
                       <span class="chip" style="padding: 2px 8px; font-size: 10px;">Queued</span>
                     </div>
                     <div class="task-title">
@@ -873,6 +978,7 @@
                   </div>
                   <div style="display: flex; gap: 6px;">
                     <button class="button" type="button" style="color: var(--accent); border-color: #285343;">✓ Accept Task</button>
+                    <button class="button button--quiet" type="button" onclick="openTaskModal(2)">⤢ Details</button>
                     <button class="button button--quiet" type="button">Ask Pi</button>
                     <button class="button button--quiet" type="button">Session</button>
                   </div>
@@ -944,6 +1050,102 @@
     </main>
 
   </div>
+
+  <!-- Floating Chat Button (Same as Files) -->
+  <button class="files-chat-launcher button button--primary" type="button" aria-label="Open Pi chat">
+    💬 Chat
+  </button>
+
+  <!-- Floating Task Details Card Modal -->
+  <div id="taskModal" class="modal-backdrop" style="display: none;" onclick="closeTaskModal()">
+    <div class="floating-task-card" onclick="event.stopPropagation()">
+      <div style="display: flex; justify-content: space-between; alignItems: flex-start;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+            <span id="modalTaskSeq" style="font: 700 11px 'JetBrains Mono', monospace; color: var(--blue);">TASK 02</span>
+            <span id="modalTaskStatus" class="chip chip--blue" style="font-size: 10px; padding: 1px 6px;">RUNNING</span>
+            <span id="modalTaskProvider" style="padding: 1px 6px; background: var(--field); border: 1px solid var(--line); border-radius: 4px; font: 10px 'JetBrains Mono', monospace; color: var(--muted);">codex-cli (implement)</span>
+          </div>
+          <h2 id="modalTaskTitle" style="margin: 0; font-size: 16px; font-weight: 700; color: #fff;">
+            Update Codex adapter with stdin piping, config args, and early termination capture
+          </h2>
+        </div>
+        <button class="button button--quiet" type="button" onclick="closeTaskModal()" style="padding: 4px 8px; font-size: 14px; line-height: 1;">✕</button>
+      </div>
+
+      <!-- 1. Task Plan & Objective -->
+      <div style="background: var(--field); border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;">
+        <span style="font: 600 10.5px 'JetBrains Mono', monospace; text-transform: uppercase; color: var(--muted); letter-spacing: .06em;">📋 Task Plan & Objective</span>
+        <div id="modalTaskObjective" style="font-size: 13px; line-height: 1.5; color: #e9eef5;">
+          Refactor argument generation to pipe prompt to stdin and capture termination early.
+        </div>
+      </div>
+
+      <!-- 2. Collapsible Window: Command Sent -->
+      <div class="collapsible-box">
+        <div class="collapsible-header" onclick="toggleCollapse('cmdContent', 'cmdBtn')">
+          <span style="font: 600 11px 'JetBrains Mono', monospace; color: var(--muted); display: flex; align-items: center; gap: 6px;">
+            <span>💻</span>
+            <span>COMMAND / PROMPT SENT</span>
+          </span>
+          <button id="cmdBtn" type="button" style="background: none; border: none; color: var(--accent); font: 11px 'JetBrains Mono', monospace; cursor: pointer; padding: 2px 6px;">▼ Expand</button>
+        </div>
+        <div id="cmdContent" class="collapsible-content">
+          <div id="modalTaskCommand">codex -c sandbox_mode=workspace-write -c approval_policy=never -
+# Model: gpt-4o | Thinking: medium
+# Target file: server/src/codex-worker.ts
+# Prompt: Refactor codex-worker.ts to write prompt directly to child.stdin using '-' argument. Attach stdout/stderr listeners before any async yields.</div>
+          <div class="collapsible-fade" onclick="toggleCollapse('cmdContent', 'cmdBtn')"></div>
+        </div>
+      </div>
+
+      <!-- 3. Collapsible Window: Result Returned -->
+      <div class="collapsible-box">
+        <div class="collapsible-header" onclick="toggleCollapse('resContent', 'resBtn')">
+          <span style="font: 600 11px 'JetBrains Mono', monospace; color: var(--muted); display: flex; align-items: center; gap: 6px;">
+            <span>📥</span>
+            <span>RESULT RETURNED / EVIDENCE</span>
+          </span>
+          <button id="resBtn" type="button" style="background: none; border: none; color: var(--accent); font: 11px 'JetBrains Mono', monospace; cursor: pointer; padding: 2px 6px;">▼ Expand</button>
+        </div>
+        <div id="resContent" class="collapsible-content">
+          <div id="modalTaskResult">{
+  "status": "in-progress",
+  "turn": 2,
+  "pid": 14920,
+  "changedFiles": [
+    { "path": "server/src/codex-worker.ts", "state": "modified" }
+  ],
+  "output": "Refactoring stdin pipeline. Running tsx --test test/codex-worker.test.ts..."
+}</div>
+          <div class="collapsible-fade" onclick="toggleCollapse('resContent', 'resBtn')"></div>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+        <button class="button button--accent" type="button" onclick="closeTaskModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function toggleCollapse(contentId, btnId) {
+      const content = document.getElementById(contentId);
+      const btn = document.getElementById(btnId);
+      content.classList.toggle('is-expanded');
+      btn.textContent = content.classList.contains('is-expanded') ? '▲ Collapse' : '▼ Expand';
+    }
+
+    function openTaskModal(taskNum) {
+      const modal = document.getElementById('taskModal');
+      modal.style.display = 'flex';
+    }
+
+    function closeTaskModal() {
+      const modal = document.getElementById('taskModal');
+      modal.style.display = 'none';
+    }
+  </script>
 
 </body>
 </html>
