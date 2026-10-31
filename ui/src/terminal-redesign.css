@@ -1,0 +1,21 @@
+/* Terminal reference redesign */
+.terminal-screen { height: clamp(460px, 85vh, 1000px); }
+.terminal-screen--expanded { height: clamp(600px, 94vh, 1400px); }
+.terminal-display-actions { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:7px 12px; background:#0b1411; color:var(--muted); font-size:11px; }
+.terminal-reference { border-top:1px solid var(--line); }
+.terminal-reference > summary { display:flex; justify-content:space-between; padding:12px 16px; cursor:pointer; color:var(--text); font-weight:600; }
+.terminal-reference > summary span { color:var(--accent); font-size:12px; }
+.command-guide__controls { display:flex; flex-wrap:wrap; align-items:end; gap:10px; padding:12px 16px; border-top:1px solid var(--line); }
+.command-guide__controls label { display:grid; gap:5px; color:var(--muted); font-size:11px; }
+.command-guide__controls input,.command-guide__controls select { min-width:155px; padding:7px 9px; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:6px; font:inherit; }
+.terminal-reference__notice { margin:0; padding:0 16px 10px; color:var(--muted); font-size:11px; line-height:1.5; }
+.terminal-command-list { padding:0 16px 14px; }
+.terminal-command-group { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:18px; }
+.terminal-command-group h3 { grid-column:1 / -1; margin:12px 0 3px; font-size:13px; }
+.terminal-command-row { display:flex; min-width:0; flex-direction:column; gap:3px; padding:5px 0; font-size:11px; }
+.terminal-command-row code { overflow-wrap:anywhere; color:#b6e3d0; font-size:13px; font-weight:700; user-select:text; }
+.terminal-command-row > span { color:var(--muted); font-size:11px; font-weight:400; }
+.terminal-command-row small.terminal-command-short-form { display:block; margin-top:2px; font-size:11px; }
+.terminal-command-short-form code { font-size:12px; font-weight:600; }
+.terminal-command-caution { color:#f5c979; }
+@media(max-width:650px) { .terminal-screen { height:clamp(320px, 68vh, 620px); } .terminal-screen--expanded { height:88vh; } .terminal-command-group { grid-template-columns:1fr; } .terminal-command-group h3 { grid-column:1; } .terminal-tabs { flex-wrap:wrap; } .terminal-display-actions { flex-wrap:wrap; } }

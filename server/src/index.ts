@@ -1509,10 +1509,7 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
   }
 
   if (url.pathname === '/api/preview/html-files') {
-    const searchRes = await files.search('.html')
-    const htmlFiles = searchRes
-      .filter((item) => item.path.toLowerCase().endsWith('.html') || item.path.toLowerCase().endsWith('.htm'))
-      .map((item) => item.path)
+    const htmlFiles = await files.listHtmlFiles()
     json(response, 200, { files: htmlFiles })
     return
   }

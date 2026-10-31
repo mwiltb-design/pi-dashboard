@@ -11,6 +11,8 @@ const MAX_PDF_BYTES = 50 * 1024 * 1024
 const MAX_SEARCH_FILE_BYTES = 256 * 1024
 const MAX_SEARCH_FILES = 5_000
 const MAX_SEARCH_RESULTS = 200
+const MAX_HTML_DISCOVERY_ENTRIES = 20_000
+const MAX_HTML_DISCOVERY_FILES = 5_000
 const EXCLUDED_SEGMENTS = new Set(['.git', 'node_modules', 'dist', '.venv', 'venv', '__pycache__'])
 const SENSITIVE_NAMES = new Set(['.env', 'auth.json', 'credentials.json', 'secrets.json'])
 
@@ -265,6 +267,34 @@ export class FileService {
     const content = await readFile(absolute)
     if (content.length < 8 || content.subarray(0, 5).toString('ascii') !== '%PDF-') throw new FileAccessError('The selected file is not a valid PDF', 415)
     return content
+  }
+
+  async listHtmlFiles(): Promise<string[]> {
+    const results: string[] = []
+    const queue = [this.root]
+    let visited = 0
+    while (queue.length && visited < MAX_HTML_DISCOVERY_ENTRIES && results.length < MAX_HTML_DISCOVERY_FILES) {
+      const directory = queue.shift()!
+      let entries
+      try { entries = await readdir(directory, { withFileTypes: true }) } catch {
+        if (directory === this.root) throw new FileAccessError('Unable to discover HTML files in this workspace', 500)
+        continue
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name))
+      for (const entry of entries) {
+        if (++visited > MAX_HTML_DISCOVERY_ENTRIES) break
+        if (EXCLUDED_SEGMENTS.has(entry.name) || isSensitiveName(entry.name) || entry.isSymbolicLink()) continue
+        const path = resolve(directory, entry.name)
+        if (entry.isDirectory()) { queue.push(path); continue }
+        if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue
+        try {
+          const info = await lstat(path)
+          if (info.isFile() && !info.isSymbolicLink()) results.push(slash(relative(this.root, path)))
+        } catch { /* Ignore inaccessible entries individually. */ }
+        if (results.length >= MAX_HTML_DISCOVERY_FILES) break
+      }
+    }
+    return results
   }
 
   async search(query: string): Promise<FileSearchResult[]> {

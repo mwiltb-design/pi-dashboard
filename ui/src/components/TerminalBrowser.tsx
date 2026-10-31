@@ -20,7 +20,7 @@ function terminalSocketUrl(shell: ShellType): string {
   return `${protocol}//${window.location.host}/ws/terminal?shell=${encodeURIComponent(shell)}`
 }
 
-function TerminalSession({ shell, onStatus }: { shell: ShellType; onStatus: (status: TerminalStatus, message?: string) => void }) {
+function TerminalSession({ shell, onStatus, expanded }: { shell: ShellType; onStatus: (status: TerminalStatus, message?: string) => void; expanded: boolean }) {
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -99,7 +99,7 @@ function TerminalSession({ shell, onStatus }: { shell: ShellType; onStatus: (sta
     }
   }, [shell, onStatus])
 
-  return <div className="terminal-screen" ref={host} aria-label={`Project ${shell} terminal`} />
+  return <div className={`terminal-screen${expanded ? ' terminal-screen--expanded' : ''}`} ref={host} aria-label={`Project ${shell} terminal`} />
 }
 
 export function TerminalBrowser() {
@@ -108,6 +108,7 @@ export function TerminalBrowser() {
   const [active, setActive] = useState(true)
   const [status, setStatus] = useState<TerminalStatus>('connecting')
   const [message, setMessage] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const updateStatus = useCallback((next: TerminalStatus, detail = '') => { setStatus(next); setMessage(detail) }, [])
   const restart = () => { setMessage(''); setStatus('connecting'); setActive(true); setGeneration((value) => value + 1) }
 
@@ -145,7 +146,8 @@ export function TerminalBrowser() {
       <strong>Native {selectedShell.toUpperCase()} shell</strong>
       <span>Running directly inside your project workspace. Full interactive terminal with ANSI color support.</span>
     </div>
+    <div className="terminal-display-actions"><span>Live terminal · {selectedShell}</span><button className="button button--quiet" type="button" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Restore terminal height' : 'Expand terminal'}</button></div>
     {message && <div className="connection-banner">{message}</div>}
-    {active ? <TerminalSession key={`${selectedShell}-${generation}`} shell={selectedShell} onStatus={updateStatus} /> : <div className="terminal-closed"><p>Terminal closed. Project files were preserved.</p><button className="button button--primary" type="button" onClick={restart}>Open new terminal</button></div>}
+    {active ? <TerminalSession key={`${selectedShell}-${generation}`} shell={selectedShell} onStatus={updateStatus} expanded={expanded} /> : <div className="terminal-closed"><p>Terminal closed. Project files were preserved.</p><button className="button button--primary" type="button" onClick={restart}>Open new terminal</button></div>}
   </Panel>
 }

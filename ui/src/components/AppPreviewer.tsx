@@ -23,6 +23,7 @@ export function AppPreviewer() {
   const [key, setKey] = useState(0)
   const [htmlFiles, setHtmlFiles] = useState<string[]>([])
   const [selectedHtmlFile, setSelectedHtmlFile] = useState<string>('')
+  const [htmlDiscovery, setHtmlDiscovery] = useState<'loading' | 'ready' | 'error'>('loading')
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   useEffect(() => {
@@ -30,22 +31,25 @@ export function AppPreviewer() {
   }, [])
 
   async function loadHtmlFiles() {
+    setHtmlDiscovery('loading')
     try {
       const res = await apiFetch('/api/preview/html-files')
-      if (res.ok) {
-        const data = await res.json() as { files: string[] }
-        const list = Array.isArray(data.files) ? data.files : []
-        setHtmlFiles(list)
-        if (list.length > 0 && !currentUrl) {
+      if (!res.ok) throw new Error(`Discovery failed (${res.status})`)
+      const data = await res.json() as { files: string[] }
+      if (!Array.isArray(data.files)) throw new Error('Invalid discovery response')
+      const list = data.files
+      setHtmlFiles(list)
+      setHtmlDiscovery('ready')
+      if (list.length > 0 && !currentUrl) {
           const first = list[0]
           setSelectedHtmlFile(first)
           const target = `/api/preview/workspace/${first}`
           setUrlInput(target)
           setCurrentUrl(target)
-        }
       }
     } catch {
-      // Fallback
+      setHtmlFiles([])
+      setHtmlDiscovery('error')
     }
   }
 
@@ -160,23 +164,23 @@ export function AppPreviewer() {
         </form>
 
         <div className="previewer-presets" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-          {htmlFiles.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--accent)', fontWeight: 600 }}>📁 HTML File:</span>
-              <select
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--accent)', fontWeight: 600 }}>📁 HTML File:</span>
+            <select
+                disabled={htmlDiscovery !== 'ready' || htmlFiles.length === 0}
                 value={selectedHtmlFile}
                 onChange={(e) => handleSelectHtmlFile(e.target.value)}
                 style={{ fontSize: '11px', padding: '3px 8px', background: '#0b0f14', border: '1px solid var(--line)', color: '#fff', borderRadius: '4px' }}
               >
-                <option value="">Select HTML file...</option>
+                <option value="" disabled>{htmlDiscovery === 'loading' ? 'Loading HTML files…' : htmlDiscovery === 'error' ? 'Discovery failed — refresh to retry' : htmlFiles.length ? 'Select HTML file...' : 'No HTML files found'}</option>
                 {htmlFiles.map((file) => (
                   <option value={file} key={file}>
                     {file}
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            <button type="button" className="button button--quiet" onClick={loadHtmlFiles} style={{ fontSize: '11px', padding: '3px 8px' }}>Refresh</button>
+          </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ fontSize: '11px', color: 'var(--muted)' }}>Dev Servers:</span>
