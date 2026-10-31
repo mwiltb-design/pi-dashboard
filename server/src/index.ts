@@ -1401,6 +1401,70 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     return
   }
 
+  if (url.pathname.startsWith('/api/execution')) {
+    if (request.method === 'GET' && url.pathname === '/api/execution') {
+      json(response, 200, await execution.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/goal') {
+      const body = await readJsonBody(request)
+      const goal = await execution.startGoal({
+        title: typeof body.title === 'string' ? body.title : 'New Goal',
+        description: typeof body.description === 'string' ? body.description : '',
+        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+      })
+      record({ category: 'system', type: 'execution_goal_started', severity: 'info', summary: `Started execution goal "${goal.title}"`, sessionId: currentSessionId })
+      json(response, 201, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/decision') {
+      const body = await readJsonBody(request)
+      const goal = await execution.recordDecision(
+        String(body.goalId),
+        String(body.taskId),
+        {
+          verdict: body.verdict,
+          reason: String(body.reason || ''),
+          nextAction: String(body.nextAction || ''),
+        }
+      )
+      record({ category: 'system', type: 'execution_decision_recorded', severity: 'info', summary: `Pi decision recorded: ${body.verdict}`, sessionId: currentSessionId })
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/pause') {
+      const body = await readJsonBody(request)
+      const goal = await execution.pauseGoal(String(body.goalId))
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/resume') {
+      const body = await readJsonBody(request)
+      const goal = await execution.resumeGoal(String(body.goalId))
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/evaluate') {
+      const body = await readJsonBody(request)
+      const goal = await execution.evaluateGoal(
+        String(body.goalId),
+        String(body.overallEvaluation || body.evaluation || '')
+      )
+      record({ category: 'system', type: 'execution_goal_completed', severity: 'info', summary: `Execution goal completed: "${goal.title}"`, sessionId: currentSessionId })
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/revise') {
+      const body = await readJsonBody(request)
+      const goal = await execution.revisePlan(
+        String(body.goalId),
+        Array.isArray(body.tasks) ? body.tasks : []
+      )
+      json(response, 200, goal)
+      return
+    }
+  }
+
   if (request.method !== 'GET') {
     json(response, 405, { error: 'Method not allowed' })
     return
@@ -1479,69 +1543,6 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     return
   }
 
-  if (url.pathname.startsWith('/api/execution')) {
-    if (request.method === 'GET' && url.pathname === '/api/execution') {
-      json(response, 200, await execution.snapshot())
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/goal') {
-      const body = await readJsonBody(request)
-      const goal = await execution.startGoal({
-        title: typeof body.title === 'string' ? body.title : 'New Goal',
-        description: typeof body.description === 'string' ? body.description : '',
-        tasks: Array.isArray(body.tasks) ? body.tasks : [],
-      })
-      record({ category: 'system', type: 'execution_goal_started', severity: 'info', summary: `Started execution goal "${goal.title}"`, sessionId: currentSessionId })
-      json(response, 201, goal)
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/decision') {
-      const body = await readJsonBody(request)
-      const goal = await execution.recordDecision(
-        String(body.goalId),
-        String(body.taskId),
-        {
-          verdict: body.verdict,
-          reason: String(body.reason || ''),
-          nextAction: String(body.nextAction || ''),
-        }
-      )
-      record({ category: 'system', type: 'execution_decision_recorded', severity: 'info', summary: `Pi decision recorded: ${body.verdict}`, sessionId: currentSessionId })
-      json(response, 200, goal)
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/pause') {
-      const body = await readJsonBody(request)
-      const goal = await execution.pauseGoal(String(body.goalId))
-      json(response, 200, goal)
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/resume') {
-      const body = await readJsonBody(request)
-      const goal = await execution.resumeGoal(String(body.goalId))
-      json(response, 200, goal)
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/evaluate') {
-      const body = await readJsonBody(request)
-      const goal = await execution.evaluateGoal(
-        String(body.goalId),
-        String(body.overallEvaluation || body.evaluation || '')
-      )
-      record({ category: 'system', type: 'execution_goal_completed', severity: 'info', summary: `Execution goal completed: "${goal.title}"`, sessionId: currentSessionId })
-      json(response, 200, goal)
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/execution/revise') {
-      const body = await readJsonBody(request)
-      const goal = await execution.revisePlan(
-        String(body.goalId),
-        Array.isArray(body.tasks) ? body.tasks : []
-      )
-      json(response, 200, goal)
-      return
-    }
-  }
   if (url.pathname === '/api/workers/archive') {
     const workerSnapshot = await workers.snapshot()
     json(response, 200, {

@@ -120,13 +120,19 @@ export class ExecutionService extends EventEmitter {
     if (!task) throw new Error(`Execution task '${taskId}' not found in goal '${goalId}'`)
 
     const now = new Date().toISOString()
+    const v = String(decisionInput.verdict).toLowerCase()
+    const normalizedVerdict: 'accepted' | 'redo' | 'blocked' =
+      v === 'accept' || v === 'accepted' ? 'accepted' :
+      v === 'reject' || v === 'redo' || v === 'retry' ? 'redo' : 'blocked'
+
     const decision: ExecutionDecision = {
       ...decisionInput,
+      verdict: normalizedVerdict,
       evaluatedAt: now,
     }
     task.decision = decision
 
-    if (decisionInput.verdict === 'accepted') {
+    if (normalizedVerdict === 'accepted') {
       task.status = 'accepted'
       task.finishedAt = now
 

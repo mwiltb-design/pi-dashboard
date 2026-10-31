@@ -2,7 +2,7 @@ export type ExecutionGoalStatus = 'planning' | 'executing' | 'evaluating' | 'com
 export type ExecutionTaskStatus = 'queued' | 'running' | 'checking' | 'accepted' | 'redo' | 'blocked'
 
 export interface ExecutionDecision {
-  verdict: 'accepted' | 'redo' | 'blocked'
+  verdict: 'accepted' | 'redo' | 'blocked' | 'accept' | 'reject' | 'revise'
   reason: string
   nextAction: string
   evaluatedAt: string
