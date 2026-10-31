@@ -71,6 +71,8 @@ export interface WorkerRunRecord {
   lastActivityAt?: string
   elapsedMs?: number
   cleanupOutcome?: string
+  exitCode?: number | null
+  signal?: NodeJS.Signals | null
 }
 
 export interface WorkerFileDiff {
@@ -132,6 +134,8 @@ export interface WorkerTask {
   lastActivityAt?: string
   elapsedMs?: number
   cleanupOutcome?: string
+  exitCode?: number | null
+  signal?: NodeJS.Signals | null
 }
 
 export interface WorkerProviderStatus {

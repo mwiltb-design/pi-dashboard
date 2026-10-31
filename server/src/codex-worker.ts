@@ -56,10 +56,27 @@ Return a concise result with findings, validation, and changed files if any.`
 
 function cleanEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env }
-  delete environment.PI_DASHBOARD_AUTH_TOKEN
-  delete environment.OPENROUTER_API_KEY
-  delete environment.PI_DASHBOARD_WORKER_INTERNAL_TOKEN
+  const removeSet = new Set(['pi_dashboard_auth_token', 'openrouter_api_key', 'pi_dashboard_worker_internal_token'])
+  for (const key of Object.keys(environment)) {
+    if (removeSet.has(key.toLowerCase())) {
+      delete environment[key]
+    }
+  }
   return environment
+}
+
+function captureTermination(child: ChildProcess): Promise<{
+  exitCode: number | null
+  signal: NodeJS.Signals | null
+}> {
+  return new Promise((resolve, reject) => {
+    let spawnError: Error | undefined
+    child.once('error', (error) => { spawnError = error })
+    child.once('close', (exitCode, signal) => {
+      if (spawnError) reject(spawnError)
+      else resolve({ exitCode, signal })
+    })
+  })
 }
 
 export interface CodexWorkerOptions {
@@ -98,27 +115,44 @@ export class CodexWorkerAdapter implements WorkerAdapter {
     if (this.active) throw new Error('Codex CLI is already running another task')
     const before = (await this.options.git.status()).entries
     const command = resolveExecutable('codex')
-    const prompt = effectiveWorkerPrompt(input)
-    const args = input.continuation?.kind === 'native' && input.continuation.sessionId
-      ? ['exec', 'resume', '--json', '--skip-git-repo-check', ...(input.model?.id ? ['--model', input.model.id] : []), input.continuation.sessionId, prompt]
+    const continuation = input.continuation?.kind === 'native' && Boolean(input.continuation.sessionId)
+    const effectivePrompt = effectiveWorkerPrompt(input)
+    const prompt = continuation
+      ? effectivePrompt
+      : codexPrompt({ ...input, prompt: effectivePrompt }, this.options.workspace)
+    const effort = input.thinkingLevel
+    const sandboxMode = input.mode === 'implement' ? 'workspace-write' : 'read-only'
+    const configArgs = [
+      '-c', `sandbox_mode="${sandboxMode}"`,
+      '-c', 'approval_policy="never"',
+      ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
+    ]
+    const args = continuation
+      ? [
+          'exec', 'resume', '--json', '--skip-git-repo-check',
+          ...configArgs,
+          ...(input.model?.id ? ['--model', input.model.id] : []),
+          input.continuation!.sessionId!, '-',
+        ]
       : [
           'exec',
           '-C', this.options.workspace,
           '--add-dir', this.options.workspace,
           '--json', '--skip-git-repo-check',
+          ...configArgs,
           ...(input.model?.id ? ['--model', input.model.id] : []),
-          '--sandbox', input.mode === 'implement' ? 'workspace-write' : 'read-only',
-          codexPrompt({ ...input, prompt }, this.options.workspace),
+          '-',
         ]
 
     const child = spawn(command, args, {
       cwd: this.options.workspace,
       env: cleanEnvironment(),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       ...processGroupOptions(),
     })
 
+    const termination = captureTermination(child)
     const identity = captureProcessIdentity(child)
     this.active = { taskId: input.taskId, child, identity }
     void identity.then((value) => value && hooks.onProcess?.(value)).catch(() => undefined)
@@ -147,14 +181,19 @@ export class CodexWorkerAdapter implements WorkerAdapter {
       if (event.type === 'error' && typeof event.message === 'string') stderr = `${stderr}\n${event.message}`.trim()
     })
 
+    child.stdin?.end(prompt)
+
     try {
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        child.once('error', reject)
-        child.once('close', resolve)
-      })
+      const { exitCode, signal } = await termination
       if (exitCode !== 0) {
         const partial = result ? boundedText(result, input.bounds.resultLimitBytes) : undefined
-        throw new WorkerRunError(`Codex CLI exited with code ${exitCode ?? 'unknown'}${stderr.trim() ? `: ${stderr.trim()}` : ''}`, partial?.text, partial?.truncated)
+        throw new WorkerRunError(
+          `Codex CLI exited with code ${exitCode ?? 'unknown'}${signal ? ` (signal ${signal})` : ''}${stderr.trim() ? `: ${stderr.trim()}` : ''}`,
+          partial?.text,
+          partial?.truncated,
+          exitCode,
+          signal,
+        )
       }
       const bounded = boundedText(result || 'Codex finished without a text result.', input.bounds.resultLimitBytes)
       const after = (await this.options.git.status()).entries
@@ -164,6 +203,8 @@ export class CodexWorkerAdapter implements WorkerAdapter {
         result: bounded.text,
         resultTruncated: bounded.truncated,
         changedFiles: files,
+        exitCode,
+        signal,
         resultEnvelope: {
           summary: bounded.text.slice(0, 300),
           actionsTaken: files.length ? [`Modified ${files.length} file(s)`] : ['Completed code analysis'],

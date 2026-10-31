@@ -55,10 +55,27 @@ Return a concise, structured summary of your findings and actions inside "${work
 
 function cleanEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env }
-  delete environment.PI_DASHBOARD_AUTH_TOKEN
-  delete environment.OPENROUTER_API_KEY
-  delete environment.PI_DASHBOARD_WORKER_INTERNAL_TOKEN
+  const removeSet = new Set(['pi_dashboard_auth_token', 'openrouter_api_key', 'pi_dashboard_worker_internal_token'])
+  for (const key of Object.keys(environment)) {
+    if (removeSet.has(key.toLowerCase())) {
+      delete environment[key]
+    }
+  }
   return environment
+}
+
+function captureTermination(child: ChildProcess): Promise<{
+  exitCode: number | null
+  signal: NodeJS.Signals | null
+}> {
+  return new Promise((resolve, reject) => {
+    let spawnError: Error | undefined
+    child.once('error', (error) => { spawnError = error })
+    child.once('close', (exitCode, signal) => {
+      if (spawnError) reject(spawnError)
+      else resolve({ exitCode, signal })
+    })
+  })
 }
 
 export interface ClaudeWorkerOptions {
@@ -110,24 +127,29 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       ...processGroupOptions(),
     })
 
+    const termination = captureTermination(child)
     const identity = captureProcessIdentity(child)
     this.active = { taskId: input.taskId, child, identity }
-    void identity.then((value) => value && hooks.onProcess?.(value)).catch(() => undefined)
-    await hooks.onProgress(`Claude is working on ${input.mode} task.`, 1)
     let stdout = ''
     let stderr = ''
     child.stdout?.on('data', (chunk: Buffer) => { stdout = `${stdout}${chunk.toString('utf8')}`.slice(-1_048_576) })
     child.stderr?.on('data', (chunk: Buffer) => { stderr = `${stderr}${chunk.toString('utf8')}`.slice(-16_384) })
 
+    void identity.then((value) => value && hooks.onProcess?.(value)).catch(() => undefined)
+    await hooks.onProgress(`Claude is working on ${input.mode} task.`, 1)
+
     try {
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        child.once('error', reject)
-        child.once('close', resolve)
-      })
+      const { exitCode, signal } = await termination
       const output = stdout.trim()
       if (exitCode !== 0) {
         const partial = output ? boundedText(output, input.bounds.resultLimitBytes) : undefined
-        throw new WorkerRunError(`Claude CLI exited with code ${exitCode ?? 'unknown'}${stderr.trim() ? `: ${stderr.trim()}` : ''}`, partial?.text, partial?.truncated)
+        throw new WorkerRunError(
+          `Claude CLI exited with code ${exitCode ?? 'unknown'}${signal ? ` (signal ${signal})` : ''}${stderr.trim() ? `: ${stderr.trim()}` : ''}`,
+          partial?.text,
+          partial?.truncated,
+          exitCode,
+          signal,
+        )
       }
       const bounded = boundedText(output || stderr.trim() || 'Claude finished without a text result.', input.bounds.resultLimitBytes)
       const after = (await this.options.git.status()).entries
@@ -137,6 +159,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         result: bounded.text,
         resultTruncated: bounded.truncated,
         changedFiles: files,
+        exitCode,
+        signal,
         resultEnvelope: {
           summary: bounded.text.slice(0, 300),
           actionsTaken: files.length ? [`Modified ${files.length} file(s)`] : ['Completed review'],

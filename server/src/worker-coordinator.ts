@@ -667,6 +667,8 @@ export class WorkerCoordinator extends EventEmitter {
         resultTruncated: output.resultTruncated,
         changedFiles: changeSet?.files.map((file) => ({ path: file.path, state: file.state })) ?? output.changedFiles,
         resultEnvelope: output.resultEnvelope,
+        ...(output.exitCode !== undefined ? { exitCode: output.exitCode } : {}),
+        ...(output.signal !== undefined ? { signal: output.signal } : {}),
       })
     } catch (error) {
       if (this.activeRun !== run || TERMINAL_STATUSES.has(task.status)) return
@@ -677,6 +679,8 @@ export class WorkerCoordinator extends EventEmitter {
       await this.finish(task, run.timedOut ? 'timed-out' : run.cancelRequested ? 'cancelled' : 'failed', {
         progress: run.timedOut ? 'Stopped at the configured runtime limit.' : run.cancelRequested ? 'Cancelled by the user.' : `${adapter.provider.name} could not complete the task.`,
         ...(error instanceof WorkerRunError && error.partialResult ? { result: error.partialResult, resultTruncated: error.resultTruncated } : {}),
+        ...(error instanceof WorkerRunError && error.exitCode !== undefined ? { exitCode: error.exitCode } : {}),
+        ...(error instanceof WorkerRunError && error.signal !== undefined ? { signal: error.signal } : {}),
         ...(run.cancelRequested ? {} : { error: message }),
       })
     } finally {
@@ -761,7 +765,7 @@ export class WorkerCoordinator extends EventEmitter {
     const run = task.runs?.find((candidate) => candidate.id === task.currentRunId)
     if (!run) return
     const allowed: Partial<WorkerRunRecord> = {}
-    for (const key of ['status', 'progress', 'turns', 'startedAt', 'finishedAt', 'sessionId', 'result', 'resultTruncated', 'error', 'changedFiles', 'workerProcess', 'updatedAt', 'lastActivityAt', 'elapsedMs', 'cleanupOutcome'] as const) {
+    for (const key of ['status', 'progress', 'turns', 'startedAt', 'finishedAt', 'sessionId', 'result', 'resultTruncated', 'error', 'changedFiles', 'workerProcess', 'updatedAt', 'lastActivityAt', 'elapsedMs', 'cleanupOutcome', 'exitCode', 'signal'] as const) {
       if (key in patch) (allowed as Record<string, unknown>)[key] = patch[key]
     }
     Object.assign(run, allowed)
