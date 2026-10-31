@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import { useExecution } from '../hooks/useExecution'
 import type { ExecutionGoal, ExecutionTask } from '../types'
 import type { PiChatController } from '../hooks/usePiChat'
@@ -184,6 +184,29 @@ export function ExecutionBrowser({
   const [floatingCardTask, setFloatingCardTask] = useState<ExecutionTask | null>(null)
   const [commandExpanded, setCommandExpanded] = useState(false)
   const [resultExpanded, setResultExpanded] = useState(false)
+  const floatingCardRef = useRef<HTMLDivElement>(null)
+
+  // Close floating card on click-outside (allowing interaction with floating chat) or Escape key
+  useEffect(() => {
+    if (!floatingCardTask) return
+    const handlePointerDown = (e: MouseEvent) => {
+      if (floatingCardRef.current && !floatingCardRef.current.contains(e.target as Node)) {
+        const isChatClick = (e.target as HTMLElement).closest('.files-chat-panel, .files-chat-launcher')
+        if (!isChatClick) {
+          setFloatingCardTask(null)
+        }
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFloatingCardTask(null)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [floatingCardTask])
 
   // Floating chat fallback states
   const [internalChatOpen, setInternalChatOpen] = useState(false)
@@ -880,25 +903,31 @@ export function ExecutionBrowser({
         </div>
       )}
 
-      {/* Floating Task Details Modal (Plan, Collapsible Command, Collapsible Result) */}
+      {/* Floating Task Details Card (Positioned in center-left, leaving room for floating chat) */}
       {floatingCardTask && (
-        <div className="modal-backdrop" onClick={() => setFloatingCardTask(null)}>
-          <div
-            className="auth-card"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: 'min(100%, 640px)',
-              maxHeight: '88vh',
-              overflowY: 'auto',
-              gap: '14px',
-              padding: '22px 24px',
-              background: '#151c24',
-              border: '1px solid var(--line-strong)',
-              boxShadow: 'var(--shadow)',
-              borderRadius: '14px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div
+          ref={floatingCardRef}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: '50%',
+            left: 'clamp(280px, calc((100vw - 420px) / 2), 52%)',
+            transform: 'translate(-50%, -50%)',
+            width: 'min(620px, calc(100vw - 450px))',
+            maxHeight: 'min(86vh, 760px)',
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            padding: '22px 24px',
+            background: '#151c24',
+            border: '1px solid var(--line-strong)',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.05)',
+            borderRadius: '16px',
+            zIndex: 22,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
                   <span style={{ font: '700 11px "JetBrains Mono", monospace', color: 'var(--blue)' }}>
@@ -984,7 +1013,6 @@ export function ExecutionBrowser({
                 Close
               </button>
             </div>
-          </div>
         </div>
       )}
 
