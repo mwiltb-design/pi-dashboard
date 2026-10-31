@@ -185,6 +185,21 @@ export function ExecutionBrowser({
   const [commandExpanded, setCommandExpanded] = useState(false)
   const [resultExpanded, setResultExpanded] = useState(false)
   const floatingCardRef = useRef<HTMLDivElement>(null)
+  const goalHeroRef = useRef<HTMLDivElement>(null)
+  const [heroLeft, setHeroLeft] = useState<number>(294)
+
+  // Measure the left side of the Autonomous Loop hero card so floating card aligns perfectly
+  useEffect(() => {
+    const updateHeroLeft = () => {
+      if (goalHeroRef.current) {
+        const rect = goalHeroRef.current.getBoundingClientRect()
+        if (rect.left > 0) setHeroLeft(rect.left)
+      }
+    }
+    updateHeroLeft()
+    window.addEventListener('resize', updateHeroLeft)
+    return () => window.removeEventListener('resize', updateHeroLeft)
+  }, [floatingCardTask])
 
   // Close floating card on click-outside (allowing interaction with floating chat) or Escape key
   useEffect(() => {
@@ -436,6 +451,7 @@ export function ExecutionBrowser({
 
         {/* Goal Hero Banner */}
         <div
+          ref={goalHeroRef}
           style={{
             background: 'var(--field)',
             border: '1px solid var(--line)',
@@ -903,7 +919,7 @@ export function ExecutionBrowser({
         </div>
       )}
 
-      {/* Floating Task Details Card (Positioned in center-left, leaving room for floating chat) */}
+      {/* Floating Task Details Card (Aligned with Autonomous Loop card, 10% narrower to leave room for chat) */}
       {floatingCardTask && (
         <div
           ref={floatingCardRef}
@@ -911,9 +927,10 @@ export function ExecutionBrowser({
           style={{
             position: 'fixed',
             top: '50%',
-            left: 'clamp(280px, calc((100vw - 420px) / 2), 52%)',
-            transform: 'translate(-50%, -50%)',
-            width: 'min(620px, calc(100vw - 450px))',
+            left: `${heroLeft}px`,
+            transform: 'translateY(-50%)',
+            width: 'min(558px, calc(100vw - 420px - 32px))',
+            maxWidth: `calc(100vw - ${heroLeft}px - 410px)`,
             maxHeight: 'min(86vh, 760px)',
             overflowY: 'auto',
             display: 'flex',

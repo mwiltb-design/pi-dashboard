@@ -734,9 +734,10 @@
     .floating-task-card {
       position: fixed;
       top: 50%;
-      left: clamp(280px, calc((100vw - 420px) / 2), 52%);
-      transform: translate(-50%, -50%);
-      width: min(620px, calc(100vw - 450px));
+      left: 294px;
+      transform: translateY(-50%);
+      width: min(558px, calc(100vw - 420px - 32px));
+      max-width: calc(100vw - 294px - 410px);
       max-height: min(86vh, 760px);
       overflow-y: auto;
       display: flex;
