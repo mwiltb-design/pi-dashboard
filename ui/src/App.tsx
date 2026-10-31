@@ -23,9 +23,10 @@ import {
   SettingsView,
   SkillsView,
   WorkersView,
+  ExecutionView,
 } from './views/Views'
 
-const viewIds = new Set<ViewId>(['chat', 'files', 'terminal', 'previewer', 'sessions', 'skills', 'workers', 'settings'])
+const viewIds = new Set<ViewId>(['chat', 'files', 'terminal', 'previewer', 'sessions', 'skills', 'workers', 'execution', 'settings'])
 const TerminalView = lazy(() => import('./components/TerminalBrowser').then((module) => ({ default: module.TerminalBrowser })))
 
 function viewFromHash(): ViewId {
@@ -223,6 +224,8 @@ function DashboardApp({ config }: { config: DashboardConfig }) {
                       ? <PreviewerView />
                     : view === 'workers'
                       ? <WorkersView onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }} />
+                    : view === 'execution'
+                      ? <ExecutionView onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }} onGuidePi={(prompt) => { if (chat.newSessionWithPrompt(prompt)) navigate('chat') }} />
                     : ActiveView && <ActiveView />}
           {!activePlugin && !pluginsPage && view === 'terminal' && <TerminalCommandGuide />}
         </div>

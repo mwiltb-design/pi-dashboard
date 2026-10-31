@@ -9,6 +9,7 @@ import { SessionBrowser } from '../components/SessionBrowser'
 import { SkillsToolsView } from '../components/SkillsToolsView'
 import { SystemBrowser } from '../components/SystemBrowser'
 import { WorkersBrowser } from '../components/WorkersBrowser'
+import { ExecutionBrowser } from '../components/ExecutionBrowser'
 import type { PiChatController } from '../hooks/usePiChat'
 import type { PluginSummary } from '../types'
 
@@ -119,3 +120,14 @@ export function PreviewerView() {
 export function SettingsView({ revision }: { revision: string }) {
   return <SystemBrowser revision={revision} />
 }
+
+export function ExecutionView({
+  onOpenSession,
+  onGuidePi,
+}: {
+  onOpenSession: (sessionId: string) => void
+  onGuidePi: (prompt: string) => void
+}) {
+  return <ExecutionBrowser onOpenSession={onOpenSession} onGuidePi={onGuidePi} />
+}
+

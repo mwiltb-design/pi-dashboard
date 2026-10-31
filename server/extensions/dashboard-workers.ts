@@ -368,4 +368,167 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       }
     },
   })
+
+  pi.registerTool({
+    name: 'dashboard_plan_execution_goal',
+    label: 'Plan Execution Goal',
+    description: 'Create an autonomous execution goal with a phased task plan. Tracks sequential execution, worker delegation, and Pi review decisions in the Foci Dashboard Execution tab.',
+    promptSnippet: 'Create a structured execution goal with tasks for autonomous worker execution and Pi review',
+    promptGuidelines: [
+      'Break high-level goals into 3-7 clear, sequential tasks.',
+      'For each task, assign an appropriate providerId (antigravity-cli, codex-cli, claude-cli, sub-pi) and mode (research, review, implement).',
+      'Specify concrete expectedDeliverable criteria so you can rigorously evaluate worker output before accepting.',
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200, description: 'Title of the execution goal' }),
+      description: Type.Optional(Type.String({ maxLength: 2000, description: 'Context and success criteria for the goal' })),
+      tasks: Type.Array(Type.Object({
+        title: Type.String({ minLength: 1, description: 'Short task title' }),
+        description: Type.String({ description: 'Detailed instruction for the worker' }),
+        expectedDeliverable: Type.String({ description: 'What evidence or file output Pi must verify before accepting' }),
+        assignedProviderId: Type.Optional(Type.Union([
+          Type.Literal('sub-pi'),
+          Type.Literal('antigravity-cli'),
+          Type.Literal('codex-cli'),
+          Type.Literal('claude-cli'),
+        ])),
+        mode: Type.Optional(Type.Union([
+          Type.Literal('research'),
+          Type.Literal('review'),
+          Type.Literal('implement'),
+        ])),
+      }), { minItems: 1, maxItems: 20, description: 'Sequential tasks for this goal' }),
+    }),
+    async execute(toolCallId, parameters) {
+      try {
+        const goal = await request('POST', '/internal/execution/plan', {
+          title: parameters.title,
+          description: parameters.description ?? '',
+          tasks: parameters.tasks,
+        })
+        return {
+          content: [{ type: 'text', text: JSON.stringify(goal, null, 2) }],
+          details: goal,
+          isError: false,
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to create execution goal'
+        return {
+          content: [{ type: 'text', text: message }],
+          details: { error: message },
+          isError: true,
+        }
+      }
+    },
+  })
+
+  pi.registerTool({
+    name: 'dashboard_get_execution_state',
+    label: 'Get Execution State',
+    description: 'Retrieve the active execution goals, task statuses, current pending task, and decision history from the Foci Dashboard execution loop.',
+    promptSnippet: 'Inspect current goals and progress in the autonomous execution loop',
+    promptGuidelines: [
+      'Call this to inspect which tasks are pending, in-progress, or awaiting Pi evaluation.',
+    ],
+    parameters: Type.Object({
+      goalId: Type.Optional(Type.String({ description: 'Optional ID of a specific goal to inspect' })),
+    }),
+    async execute() {
+      try {
+        const state = await request('GET', '/internal/execution/state')
+        return {
+          content: [{ type: 'text', text: JSON.stringify(state, null, 2) }],
+          details: state,
+          isError: false,
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to retrieve execution state'
+        return {
+          content: [{ type: 'text', text: message }],
+          details: { error: message },
+          isError: true,
+        }
+      }
+    },
+  })
+
+  pi.registerTool({
+    name: 'dashboard_record_task_decision',
+    label: 'Record Task Decision',
+    description: 'Record Pi\'s evaluation of a completed worker task: accept to advance to the next task, reject to retry with feedback, or revise to update the plan.',
+    promptSnippet: 'Record an accept, reject, or revise decision on worker deliverable evidence',
+    promptGuidelines: [
+      'Inspect worker results, git diff, or test outputs before recording a verdict.',
+      'If accepting, the execution engine automatically advances the next eligible task to in-progress.',
+      'If rejecting, specify the reason and clear nextAction instructions for the retry.',
+    ],
+    parameters: Type.Object({
+      goalId: Type.String({ minLength: 1, description: 'ID of the goal' }),
+      taskId: Type.String({ minLength: 1, description: 'ID of the task evaluated' }),
+      verdict: Type.Union([
+        Type.Literal('accept'),
+        Type.Literal('reject'),
+        Type.Literal('revise'),
+      ], { description: 'Evaluation decision' }),
+      reason: Type.String({ minLength: 1, maxLength: 4000, description: 'Pi\'s review findings and reasoning' }),
+      nextAction: Type.Optional(Type.String({ maxLength: 2000, description: 'Next step or guidance for the worker if rejected/revised' })),
+    }),
+    async execute(toolCallId, parameters) {
+      try {
+        const updatedGoal = await request('POST', '/internal/execution/decision', {
+          goalId: parameters.goalId,
+          taskId: parameters.taskId,
+          verdict: parameters.verdict,
+          reason: parameters.reason,
+          nextAction: parameters.nextAction ?? '',
+        })
+        return {
+          content: [{ type: 'text', text: JSON.stringify(updatedGoal, null, 2) }],
+          details: updatedGoal,
+          isError: false,
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to record task decision'
+        return {
+          content: [{ type: 'text', text: message }],
+          details: { error: message },
+          isError: true,
+        }
+      }
+    },
+  })
+
+  pi.registerTool({
+    name: 'dashboard_evaluate_goal',
+    label: 'Evaluate Goal Completion',
+    description: 'Provide final evaluation and complete an execution goal once all constituent tasks have finished.',
+    promptSnippet: 'Complete an execution goal with an overall retrospective evaluation',
+    promptGuidelines: [
+      'Call this once all tasks are accepted to record an overall evaluation and mark the goal completed.',
+    ],
+    parameters: Type.Object({
+      goalId: Type.String({ minLength: 1, description: 'ID of the goal' }),
+      overallEvaluation: Type.String({ minLength: 1, maxLength: 5000, description: 'Final summary, deliverable quality, and verification synthesis' }),
+    }),
+    async execute(toolCallId, parameters) {
+      try {
+        const completedGoal = await request('POST', '/internal/execution/evaluate', {
+          goalId: parameters.goalId,
+          overallEvaluation: parameters.overallEvaluation,
+        })
+        return {
+          content: [{ type: 'text', text: JSON.stringify(completedGoal, null, 2) }],
+          details: completedGoal,
+          isError: false,
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to evaluate goal'
+        return {
+          content: [{ type: 'text', text: message }],
+          details: { error: message },
+          isError: true,
+        }
+      }
+    },
+  })
 }

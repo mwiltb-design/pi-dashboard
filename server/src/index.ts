@@ -39,6 +39,7 @@ import type { WorkerSupervisorConfig } from './worker-supervisor-types.js'
 import { ProjectService } from './project-service.js'
 import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
+import { ExecutionService } from './execution-service.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
@@ -183,10 +184,14 @@ function workerSupervisorConfig(): WorkerSupervisorConfig {
 }
 
 let workers = new WorkerSupervisorClient(workerSupervisorConfig())
+let execution = new ExecutionService(join(projectDataDir, 'execution-goals.json'))
+execution.on('changed', (goal) => broadcast({ type: 'execution_changed', goal }))
+
 await Promise.all([
   activity.initialize(),
   sessionArchive.initialize(),
   system.initialize(),
+  execution.initialize(),
   ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
   ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
 ])
@@ -327,6 +332,8 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   plugins = new PluginService({ bundledRoot: pluginCodeRoot, stateRoot: pluginStateRoot, workspaceRoot: workspace, runtimeSocketRoot: pluginRuntimeSocketRoot, assetCapability: pluginAssetCapability, localRepositoryRoot: pluginLocalRepositoryRoot })
   activity = new ActivityStore(activityPath)
   workers = new WorkerSupervisorClient(workerSupervisorConfig())
+  execution = new ExecutionService(join(projectDataDir, 'execution-goals.json'))
+  execution.on('changed', (goal) => broadcast({ type: 'execution_changed', goal }))
 
   rpcArgs = ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard', '--extension', runtimeInfoExtension, '--extension', curatedMemoryExtension, '--extension', memoryCheckpointExtension, '--extension', pluginToolsExtension, ...(enabledFeatures.has('workers') ? ['--extension', workersExtension] : []), '--session-dir', currentRpcSessionDir]
   rpc = registerRpcListeners(new PiRpcProcess({
@@ -345,6 +352,7 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
     activity.initialize(),
     sessionArchive.initialize(),
     system.initialize(),
+    execution.initialize(),
     ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
     ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
   ])
@@ -701,6 +709,55 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
         body.forceHandoff === true,
       )
       json(response, 202, task)
+      return
+    }
+    json(response, 404, { error: 'Not found' })
+    return
+  }
+
+  if (url.pathname.startsWith('/internal/execution/')) {
+    const supplied = request.headers['x-pi-dashboard-worker-token']
+    const suppliedBuffer = Buffer.from(typeof supplied === 'string' ? supplied : '')
+    const expectedBuffer = Buffer.from(workerInternalToken)
+    if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+      json(response, 404, { error: 'Not found' })
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/internal/execution/state') {
+      json(response, 200, await execution.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/execution/plan') {
+      const body = await readJsonBody(request)
+      const goal = await execution.startGoal({
+        title: typeof body.title === 'string' ? body.title : 'New Goal',
+        description: typeof body.description === 'string' ? body.description : '',
+        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+      })
+      json(response, 201, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/execution/decision') {
+      const body = await readJsonBody(request)
+      const goal = await execution.recordDecision(
+        String(body.goalId),
+        String(body.taskId),
+        {
+          verdict: body.verdict,
+          reason: String(body.reason || ''),
+          nextAction: String(body.nextAction || ''),
+        }
+      )
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/execution/evaluate') {
+      const body = await readJsonBody(request)
+      const goal = await execution.evaluateGoal(
+        String(body.goalId),
+        String(body.overallEvaluation || body.evaluation || '')
+      )
+      json(response, 200, goal)
       return
     }
     json(response, 404, { error: 'Not found' })
@@ -1420,6 +1477,70 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
   if (url.pathname === '/api/workers') {
     json(response, 200, await workers.snapshot())
     return
+  }
+
+  if (url.pathname.startsWith('/api/execution')) {
+    if (request.method === 'GET' && url.pathname === '/api/execution') {
+      json(response, 200, await execution.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/goal') {
+      const body = await readJsonBody(request)
+      const goal = await execution.startGoal({
+        title: typeof body.title === 'string' ? body.title : 'New Goal',
+        description: typeof body.description === 'string' ? body.description : '',
+        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+      })
+      record({ category: 'system', type: 'execution_goal_started', severity: 'info', summary: `Started execution goal "${goal.title}"`, sessionId: currentSessionId })
+      json(response, 201, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/decision') {
+      const body = await readJsonBody(request)
+      const goal = await execution.recordDecision(
+        String(body.goalId),
+        String(body.taskId),
+        {
+          verdict: body.verdict,
+          reason: String(body.reason || ''),
+          nextAction: String(body.nextAction || ''),
+        }
+      )
+      record({ category: 'system', type: 'execution_decision_recorded', severity: 'info', summary: `Pi decision recorded: ${body.verdict}`, sessionId: currentSessionId })
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/pause') {
+      const body = await readJsonBody(request)
+      const goal = await execution.pauseGoal(String(body.goalId))
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/resume') {
+      const body = await readJsonBody(request)
+      const goal = await execution.resumeGoal(String(body.goalId))
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/evaluate') {
+      const body = await readJsonBody(request)
+      const goal = await execution.evaluateGoal(
+        String(body.goalId),
+        String(body.overallEvaluation || body.evaluation || '')
+      )
+      record({ category: 'system', type: 'execution_goal_completed', severity: 'info', summary: `Execution goal completed: "${goal.title}"`, sessionId: currentSessionId })
+      json(response, 200, goal)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/execution/revise') {
+      const body = await readJsonBody(request)
+      const goal = await execution.revisePlan(
+        String(body.goalId),
+        Array.isArray(body.tasks) ? body.tasks : []
+      )
+      json(response, 200, goal)
+      return
+    }
   }
   if (url.pathname === '/api/workers/archive') {
     const workerSnapshot = await workers.snapshot()
