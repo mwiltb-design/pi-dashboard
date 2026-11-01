@@ -101,8 +101,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       'Use workers for narrow, bounded tasks with concrete deliverables.',
       'Review worker results and project changes yourself before presenting them as accepted.',
       'Do not delegate work that requires interactive user approval, credentials, or recursive worker delegation.',
+      'When delegating to Jev or using "openrouter/typesafe/jev-1.13": Jev is a high-speed System-One structured decision engine, NOT a free-form code generator. Frame prompts with concrete context and a structured decision question with explicit choices (e.g. Choices: [ACCEPT, REJECT, RETRY] or Yes/No) rather than asking for long code or prose.',
     ],
     parameters: Type.Object({
+      role: Type.Optional(Type.String({ description: 'Optional worker role from roster (e.g. "jev", "planner", "coder", "engineer", "scout", "reviewer", "scribe"). If set, providerId, model, and thinkingLevel are automatically resolved.' })),
       providerId: Type.Optional(Type.Union([
         Type.Literal('sub-pi'),
         Type.Literal('antigravity-cli'),
@@ -127,6 +129,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       let id = ''
       try {
         const payload = {
+          role: parameters.role,
           providerId: parameters.providerId,
           mode: parameters.mode,
           prompt: parameters.prompt,
@@ -376,7 +379,8 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
     promptSnippet: 'Create a structured execution goal with tasks for autonomous worker execution and Pi review',
     promptGuidelines: [
       'Break high-level goals into 3-7 clear, sequential tasks.',
-      'For each task, assign an appropriate providerId (antigravity-cli, codex-cli, claude-cli, sub-pi) and mode (research, review, implement).',
+      'For each task, assign an appropriate provider or role name (e.g. planner, coder, engineer, reviewer, scout, jev, or antigravity-cli, codex-cli, sub-pi, claude-cli).',
+      'For fast automated gatekeeping, routing, or verification triage, assign Jev (sub-pi with openrouter/typesafe/jev-1.13) in review mode with concrete Choice or Yes/No questions.',
       'Specify concrete expectedDeliverable criteria so you can rigorously evaluate worker output before accepting.',
     ],
     parameters: Type.Object({
@@ -386,12 +390,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         title: Type.String({ minLength: 1, description: 'Short task title' }),
         description: Type.String({ description: 'Detailed instruction for the worker' }),
         expectedDeliverable: Type.String({ description: 'What evidence or file output Pi must verify before accepting' }),
-        assignedProviderId: Type.Optional(Type.Union([
-          Type.Literal('sub-pi'),
-          Type.Literal('antigravity-cli'),
-          Type.Literal('codex-cli'),
-          Type.Literal('claude-cli'),
-        ])),
+        assignedProviderId: Type.Optional(Type.String({ description: 'Assigned provider or role name (e.g. "jev", "planner", "coder", "engineer", "scout", "reviewer", "sub-pi", "antigravity-cli", "codex-cli", "claude-cli")' })),
         mode: Type.Optional(Type.Union([
           Type.Literal('research'),
           Type.Literal('review'),

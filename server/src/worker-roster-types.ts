@@ -1,4 +1,4 @@
-export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe'
+export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe' | 'jev'
 export type WorkerProviderId = 'antigravity-cli' | 'codex-cli' | 'claude-cli' | 'sub-pi'
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 

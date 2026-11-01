@@ -49,6 +49,7 @@ export const DEFAULT_CATALOG: ProviderModelCatalog[] = [
     providerName: 'Sub-PI (Native Pi)',
     models: [
       { id: '(inherit)', name: '(Inherit Primary Pi Model)', recommended: true },
+      { id: 'openrouter/typesafe/jev-1.13', name: 'Jev 1.13 (TypeSafe Decision Engine)' },
       { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
       { id: 'gpt-4o', name: 'GPT-4o' },
       { id: 'claude-3-7-sonnet', name: 'Claude 3.7 Sonnet' },
@@ -117,6 +118,16 @@ export const DEFAULT_ROLES: WorkerRoleConfig[] = [
     model: 'claude-3-5-haiku',
     thinkingLevel: 'none',
   },
+  {
+    roleId: 'jev',
+    name: 'Jev',
+    icon: '🎯',
+    description: 'High-speed structured triage and decision engine (Choice, Yes/No Noul, Rubric Scoring) for routing and verification.',
+    mode: 'review',
+    providerId: 'sub-pi',
+    model: 'openrouter/typesafe/jev-1.13',
+    thinkingLevel: 'none',
+  },
 ]
 
 export class WorkerRosterService extends EventEmitter {
@@ -144,6 +155,19 @@ export class WorkerRosterService extends EventEmitter {
         if (Array.isArray(parsed.catalog) && parsed.catalog.length > 0) {
           this.catalog = parsed.catalog
           if (parsed.lastScannedAt) this.lastScannedAt = parsed.lastScannedAt
+          // Ensure newly added default models appear under each provider
+          for (const defaultCat of DEFAULT_CATALOG) {
+            const existingCat = this.catalog.find((c) => c.providerId === defaultCat.providerId)
+            if (existingCat) {
+              for (const defaultModel of defaultCat.models) {
+                if (!existingCat.models.some((m) => m.id === defaultModel.id)) {
+                  existingCat.models.push(defaultModel)
+                }
+              }
+            } else {
+              this.catalog.push(defaultCat)
+            }
+          }
         } else {
           this.catalog = DEFAULT_CATALOG
         }

@@ -100,7 +100,7 @@ Sub PI handles the initial plan, quick turnarounds, and everyday tasks:
 * **\`quick-fix\` (\`gpt 6 Luna\`)**: Low-overhead edits, typos, and rapid 1-to-2 file patches.
 * **\`small-medium-implementation\` (\`gpt 6 Luna\`)**: Standard coding tasks, utilities, and tests that don't span the entire architecture.
 * **\`review-and-critique\` (\`gpt 6 Luna\`)**: Read-only audits checking for edge cases and logical consistency.
-* **\`jev-specialized\` (\`typesafe/jev-1.13\` via OpenRouter)**: Specialized execution requiring Jev's custom handoff instructions.
+* **\`jev-decision\` (\`openrouter/typesafe/jev-1.13\` via OpenRouter)**: High-speed System-One structured decision engine. Jev is non-generative (does not write prose or code blocks); it evaluates context and outputs programmatic Choice selection, binary Yes/No Noul decisions, or Rubric scoring in ~200ms. Ideal for verification verdicts, gatekeeping, and task routing. When delegating to Jev, formulate prompts with explicit options (e.g. Choices: [ACCEPT, REJECT, RETRY] or Yes/No) rather than free-form generation requests.
 
 ### 2. Codex CLI: Design, Taste & Finished UI Products
 Codex is reserved **exclusively** for visual design and polished presentation:
@@ -167,6 +167,13 @@ You are operating as a focused Sub PI worker executing a delegated task in a sep
 ## Working Principles:
 1. **Task Focus**: Stick strictly to the delegated task. Do not wander outside the scope of the prompt.
 2. **Keep Result Concise**: Primary Pi will receive your text output to incorporate into the main conversation. Keep your final summary direct and informative.
+3. **Using Jev (\`openrouter/typesafe/jev-1.13\`)**:
+   - Jev is a fast structured decision engine, NOT an autoregressive text generator.
+   - Do NOT ask Jev to write multi-paragraph code or explanatory prose.
+   - Supply context and ask a concrete typed question:
+     * **Choice**: Provide an explicit list of valid outcomes (e.g., \`Choices: [VALID, INVALID, NEEDS_REVISION]\`).
+     * **Noul**: Ask a direct yes/no evaluation question.
+     * **Score**: Define a numeric or rubric scale to evaluate against.
 `
 
 export class WorkerRulesService {

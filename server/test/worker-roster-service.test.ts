@@ -15,7 +15,7 @@ test('WorkerRosterService: loads defaults, saves overrides, and looks up role se
     await service.initialize()
 
     const snapshot = service.snapshot()
-    assert.equal(snapshot.roles.length, 6)
+    assert.equal(snapshot.roles.length, 7)
     assert.equal(snapshot.catalog.length, 4)
 
     // Verify default roles
@@ -24,6 +24,12 @@ test('WorkerRosterService: loads defaults, saves overrides, and looks up role se
     assert.equal(planner.providerId, 'antigravity-cli')
     assert.equal(planner.model, 'gemini-3.8-flash')
     assert.equal(planner.thinkingLevel, 'high')
+
+    const jev = service.getRole('jev')
+    assert.ok(jev)
+    assert.equal(jev.providerId, 'sub-pi')
+    assert.equal(jev.model, 'openrouter/typesafe/jev-1.13')
+    assert.equal(jev.thinkingLevel, 'none')
 
     // Test execution settings resolution for a role
     const coderSettings = service.getExecutionSettingsForRole('coder')
