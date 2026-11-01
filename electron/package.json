@@ -19,7 +19,33 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "assets/**/*",
+      "assets/**/*"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/node-pty/**",
+      "**/@homebridge/node-pty-prebuilt-multiarch/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Foci Dashboard",
+      "artifactName": "Foci-Dashboard-Setup-${version}.${ext}"
+    },
+    "extraResources": [
       {
         "from": "../server/dist",
         "to": "server/dist",
@@ -49,11 +75,8 @@
         ]
       },
       {
-        "from": "../server",
-        "to": "server",
-        "filter": [
-          "package.json"
-        ]
+        "from": "../server/package.json",
+        "to": "server/package.json"
       },
       {
         "from": "../server/node_modules",
@@ -76,31 +99,7 @@
           "**/*"
         ]
       }
-    ],
-    "asar": true,
-    "asarUnpack": [
-      "**/node-pty/**",
-      "**/@homebridge/node-pty-prebuilt-multiarch/**"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Foci Dashboard",
-      "artifactName": "Foci-Dashboard-Setup-${version}.${ext}"
-    }
+    ]
   },
   "devDependencies": {
     "app-builder-bin": "^5.0.0-alpha.10",
