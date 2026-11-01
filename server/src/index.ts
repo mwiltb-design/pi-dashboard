@@ -42,6 +42,7 @@ import { RemoteAccessService } from './remote-access-service.js'
 import { ExecutionService } from './execution-service.js'
 import { WorkerRosterService, DEFAULT_ROLES } from './worker-roster-service.js'
 import type { ModelDescriptor, WorkerProviderId } from './worker-roster-types.js'
+import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
@@ -1166,6 +1167,35 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     json(response, 200, await systemSnapshot())
     return
   }
+  if (request.method === 'POST' && url.pathname === '/api/system/pi-runtime') {
+    const body = await readJsonBody(request)
+    const customPath = typeof body.customPiPath === 'string' ? body.customPiPath.trim() : ''
+    if (customPath && !existsSync(customPath)) {
+      json(response, 400, { error: `File or binary does not exist at path: ${customPath}` })
+      return
+    }
+    setCustomPiPath(customPath || undefined)
+    system.refreshVersions()
+    await queueManagement(async () => {
+      await ensureIdle()
+      await rpc.stop()
+      await rpc.start()
+      await sendSnapshot()
+    })
+    record({ category: 'system', type: 'pi_runtime_updated', severity: 'info', summary: customPath ? `Updated custom Pi executable path to ${customPath}` : 'Reset Pi runtime to bundled agent', sessionId: currentSessionId })
+    const launch = resolvePiLaunchConfig()
+    json(response, 200, {
+      success: true,
+      snapshot: await systemSnapshot(),
+      runtime: {
+        version: (await system.get()).piVersion,
+        cliPath: launch.cliPath,
+        source: launch.source,
+        customPiPath: getCustomPiPath(),
+      },
+    })
+    return
+  }
 
   const toggleMatch = url.pathname.match(/^\/api\/skills\/([^/]+)\/toggle$/)
   if (request.method === 'POST' && toggleMatch) {
@@ -1706,6 +1736,17 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
   }
   if (url.pathname === '/api/health') {
     json(response, rpc.running ? 200 : 503, { ok: rpc.running, workspace })
+    return
+  }
+  if (url.pathname === '/api/system/pi-runtime') {
+    const launch = resolvePiLaunchConfig()
+    json(response, 200, {
+      version: (await system.get()).piVersion,
+      cliPath: launch.cliPath,
+      source: launch.source,
+      customPiPath: getCustomPiPath(),
+      envPiPath: process.env.PI_CLI_PATH ?? '',
+    })
     return
   }
   if (url.pathname === '/api/system') {

@@ -1,9 +1,62 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
+export interface PiLaunchConfig {
+  command: string
+  args: string[]
+  cliPath: string
+  source: 'env' | 'custom' | 'bundled'
+  isElectronBinary: boolean
+}
+
+const RUNTIME_CONFIG_PATH = resolve(homedir(), '.pi-dashboard', 'pi-runtime.json')
+
+export function getCustomPiPath(): string {
+  try {
+    if (existsSync(RUNTIME_CONFIG_PATH)) {
+      const data = JSON.parse(readFileSync(RUNTIME_CONFIG_PATH, 'utf8'))
+      if (typeof data.customPiPath === 'string' && data.customPiPath.trim()) {
+        return data.customPiPath.trim()
+      }
+    }
+  } catch {}
+  return ''
+}
+
+export function setCustomPiPath(customPath: string | null | undefined): void {
+  try {
+    mkdirSync(dirname(RUNTIME_CONFIG_PATH), { recursive: true })
+    const current = existsSync(RUNTIME_CONFIG_PATH)
+      ? JSON.parse(readFileSync(RUNTIME_CONFIG_PATH, 'utf8'))
+      : {}
+    const updated = {
+      ...current,
+      customPiPath: customPath?.trim() || undefined,
+    }
+    writeFileSync(RUNTIME_CONFIG_PATH, JSON.stringify(updated, null, 2), 'utf8')
+  } catch (err) {
+    console.error('Failed to save custom Pi runtime config:', err)
+  }
+}
+
 export function resolvePiCli(): string {
+  // 1. Explicit environment variable override
+  if (process.env.PI_CLI_PATH && process.env.PI_CLI_PATH.trim()) {
+    const envPath = resolve(process.env.PI_CLI_PATH.trim())
+    if (existsSync(envPath)) return envPath
+  }
+
+  // 2. Saved custom Pi path in dashboard configuration
+  const custom = getCustomPiPath()
+  if (custom) {
+    const resolvedCustom = resolve(custom)
+    if (existsSync(resolvedCustom)) return resolvedCustom
+  }
+
+  // 3. Bundled Pi coding agent candidate list
   const candidates = [
     (() => {
       try {
@@ -23,6 +76,40 @@ export function resolvePiCli(): string {
     if (existsSync(candidate)) return candidate
   }
   return candidates[0] || resolve(process.cwd(), 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js')
+}
+
+export function resolvePiLaunchConfig(extraArgs: string[] = []): PiLaunchConfig {
+  const cliPath = resolvePiCli()
+  const customSaved = getCustomPiPath()
+  const isEnv = Boolean(process.env.PI_CLI_PATH && process.env.PI_CLI_PATH.trim() && cliPath === resolve(process.env.PI_CLI_PATH.trim()))
+  const isCustom = Boolean(customSaved && cliPath === resolve(customSaved))
+  const source: 'env' | 'custom' | 'bundled' = isEnv ? 'env' : isCustom ? 'custom' : 'bundled'
+
+  const ext = cliPath.toLowerCase().split('.').pop() || ''
+  const isScript = ['js', 'mjs', 'cjs', 'ts'].includes(ext)
+
+  if (isScript) {
+    const compatScript = resolveNode20CompatScript()
+    const compatArgs = (compatScript && existsSync(compatScript)) ? ['-r', compatScript] : []
+    const command = resolveNodeExecutable()
+    const isElectronBinary = command === process.execPath && !command.toLowerCase().endsWith('node.exe') && !command.toLowerCase().endsWith('node')
+    return {
+      command,
+      args: [...compatArgs, cliPath, ...extraArgs],
+      cliPath,
+      source,
+      isElectronBinary,
+    }
+  }
+
+  // Target is an executable binary (e.g. pi.exe, custom compiled binary)
+  return {
+    command: cliPath,
+    args: [...extraArgs],
+    cliPath,
+    source,
+    isElectronBinary: false,
+  }
 }
 
 export function resolveNode20CompatScript(): string {

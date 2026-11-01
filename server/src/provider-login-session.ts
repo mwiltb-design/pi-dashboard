@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { WebSocket } from 'ws'
 import pty from '@homebridge/node-pty-prebuilt-multiarch'
-import { resolvePiCli, resolveNode20CompatScript, resolveNodeExecutable } from './runtime-compat.js'
+import { resolvePiLaunchConfig } from './runtime-compat.js'
 
 const LOGIN_ARGS = ['--no-context-files', '--no-extensions', '--no-skills', '--no-prompt-templates']
 
@@ -30,18 +30,15 @@ export class ProviderLoginSession {
       }
       delete env.PI_DASHBOARD_AUTH_TOKEN
 
-      const cliPath = resolvePiCli()
-      const compatScript = resolveNode20CompatScript()
-      const compatArgs = (compatScript && existsSync(compatScript)) ? ['-r', compatScript] : []
-      const command = resolveNodeExecutable()
+      const launchConfig = resolvePiLaunchConfig(LOGIN_ARGS)
+      const command = launchConfig.command
+      const spawnArgs = launchConfig.args
 
-      const isElectronBinary = command === process.execPath && !command.toLowerCase().endsWith('node.exe') && !command.toLowerCase().endsWith('node')
-      if (isElectronBinary) {
+      if (launchConfig.isElectronBinary) {
         env.ELECTRON_RUN_AS_NODE = '1'
       }
 
       const ptyModule = (pty as any).default || pty
-      const spawnArgs = [...compatArgs, cliPath, ...LOGIN_ARGS]
       const proc = ptyModule.spawn(command, spawnArgs, {
         name: 'xterm-256color',
         cols: 100,

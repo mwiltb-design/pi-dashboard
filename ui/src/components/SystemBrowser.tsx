@@ -5,6 +5,7 @@ import { RemoteAccessCard } from './RemoteAccessCard'
 import { ThemeSettingsCard } from './ThemeSettingsCard'
 import { StackFeatureSelectorCard } from './StackFeatureSelectorCard'
 import { WorkerRosterSettingsCard } from './WorkerRosterSettingsCard'
+import { PiRuntimeSettingsCard } from './PiRuntimeSettingsCard'
 
 function modelKey(provider?: string, id?: string): string {
   return provider && id ? `${provider}\u0000${id}` : ''
@@ -263,6 +264,8 @@ function SystemContent({ snapshot, busy, onActive, onDefaults, onCuratedMemorySa
       <StackFeatureSelectorCard />
 
       <WorkerRosterSettingsCard />
+
+      <PiRuntimeSettingsCard />
 
       <ThemeSettingsCard />
 

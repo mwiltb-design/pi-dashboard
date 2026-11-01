@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { resolvePiLaunchConfig, getCustomPiPath } from './runtime-compat.js'
 import {
   DASHBOARD_REFERENCE_MEMORY,
   GLOBAL_MEMORY_TEMPLATE,
@@ -63,6 +65,9 @@ export interface FileStatus {
 export interface SystemInfo {
   dashboardVersion: string
   piVersion: string
+  piPath: string
+  piSource: 'env' | 'custom' | 'bundled'
+  customPiPath?: string
   nodeVersion: string
   platform: string
   startedAt: string
@@ -196,9 +201,13 @@ export class SystemService {
     const provider = project.defaultProvider ?? global.defaultProvider
     const model = project.defaultModel ?? global.defaultModel
     const thinkingLevel = project.defaultThinkingLevel ?? global.defaultThinkingLevel
+    const launch = resolvePiLaunchConfig()
 
     return {
       ...versions,
+      piPath: launch.cliPath,
+      piSource: launch.source,
+      customPiPath: getCustomPiPath(),
       nodeVersion: process.version,
       platform: `${process.platform}/${process.arch}`,
       startedAt: this.startedAt,
@@ -325,16 +334,30 @@ export class SystemService {
     }
   }
 
+  refreshVersions(): void {
+    this.versions = undefined
+  }
+
   private getVersions(): Promise<{ dashboardVersion: string; piVersion: string }> {
     if (!this.versions) {
+      const launch = resolvePiLaunchConfig(['--version'])
       this.versions = Promise.all([
         readFile(new URL('../package.json', import.meta.url), 'utf8').then((source) => {
           const value = (JSON.parse(source) as { version?: unknown }).version
           return typeof value === 'string' ? value : 'unknown'
         }).catch(() => 'unknown'),
-        execute('pi', ['--version'], { encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1024 })
+        execute(launch.command, launch.args, { encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1024 })
           .then(({ stdout }) => stdout.trim().split(/\r?\n/, 1)[0] || 'unknown')
-          .catch(() => 'unavailable'),
+          .catch(() => {
+            try {
+              const pkgPath = resolve(dirname(launch.cliPath), '../package.json')
+              if (existsSync(pkgPath)) {
+                const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+                if (pkg.version) return String(pkg.version)
+              }
+            } catch {}
+            return 'unavailable'
+          }),
       ]).then(([dashboardVersion, piVersion]) => ({ dashboardVersion, piVersion }))
     }
     return this.versions

@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachJsonlReader } from './jsonl.js'
 import { processGroupOptions, terminateProcess } from './process-control.js'
-import { resolvePiCli, resolveNode20CompatScript, resolveNodeExecutable } from './runtime-compat.js'
+import { resolvePiLaunchConfig } from './runtime-compat.js'
 import type { JsonObject, RpcEvent, RpcResponse } from './types.js'
 
 interface PendingRequest {
@@ -52,16 +52,15 @@ export class PiRpcProcess extends EventEmitter {
   private async startProcess(): Promise<void> {
     this.stopping = false
     this.stderr = ''
-    const cliPath = resolvePiCli()
-    const compatScript = resolveNode20CompatScript()
-    const compatArgs = (compatScript && existsSync(compatScript)) ? ['-r', compatScript] : []
-    const command = this.options.command ?? resolveNodeExecutable()
-    const baseArgs = this.options.command ? [] : [...compatArgs, cliPath]
-    const args = this.options.args ?? ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard']
-    const finalArgs = [...baseArgs, ...args]
+    const defaultArgs = ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard']
+    const launchConfig = resolvePiLaunchConfig(this.options.args ?? defaultArgs)
+    const command = this.options.command ?? launchConfig.command
+    const finalArgs = this.options.command ? (this.options.args ?? defaultArgs) : launchConfig.args
     const childEnv = { ...process.env, ...this.options.env }
     delete childEnv.PI_DASHBOARD_AUTH_TOKEN
-    const isElectronBinary = command === process.execPath && !command.toLowerCase().endsWith('node.exe') && !command.toLowerCase().endsWith('node')
+    const isElectronBinary = this.options.command
+      ? (command === process.execPath && !command.toLowerCase().endsWith('node.exe') && !command.toLowerCase().endsWith('node'))
+      : launchConfig.isElectronBinary
     if (isElectronBinary) {
       childEnv.ELECTRON_RUN_AS_NODE = '1'
     }
