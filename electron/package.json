@@ -54,6 +54,13 @@
         ]
       },
       {
+        "from": "../server/src",
+        "to": "server/src",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "../server/extensions",
         "to": "server/extensions",
         "filter": [
@@ -79,8 +86,8 @@
         "to": "server/package.json"
       },
       {
-        "from": "../server/node_modules",
-        "to": "server/node_modules",
+        "from": "../packages",
+        "to": "packages",
         "filter": [
           "**/*"
         ]
@@ -95,6 +102,55 @@
       {
         "from": "../plugins",
         "to": "plugins",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/@homebridge",
+        "to": "node_modules/@homebridge",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/@earendil-works",
+        "to": "node_modules/@earendil-works",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/@sinclair",
+        "to": "node_modules/@sinclair",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/croner",
+        "to": "node_modules/croner",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/minimatch",
+        "to": "node_modules/minimatch",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/ws",
+        "to": "node_modules/ws",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../node_modules/yaml",
+        "to": "node_modules/yaml",
         "filter": [
           "**/*"
         ]
