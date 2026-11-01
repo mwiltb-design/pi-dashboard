@@ -9,7 +9,6 @@ import { SessionBrowser } from '../components/SessionBrowser'
 import { SkillsToolsView } from '../components/SkillsToolsView'
 import { SystemBrowser } from '../components/SystemBrowser'
 import { WorkersBrowser } from '../components/WorkersBrowser'
-import { ExecutionBrowser } from '../components/ExecutionBrowser'
 import type { PiChatController } from '../hooks/usePiChat'
 import type { PluginSummary } from '../types'
 
@@ -119,35 +118,5 @@ export function PreviewerView() {
 
 export function SettingsView({ revision }: { revision: string }) {
   return <SystemBrowser revision={revision} />
-}
-
-export function ExecutionView({
-  chat,
-  chatOpen,
-  onChatOpenChange,
-  chatPosition,
-  onChatPositionChange,
-  onOpenSession,
-  onGuidePi,
-}: {
-  chat?: PiChatController
-  chatOpen?: boolean
-  onChatOpenChange?: (open: boolean) => void
-  chatPosition?: FilesChatPosition | null
-  onChatPositionChange?: (position: FilesChatPosition | null) => void
-  onOpenSession: (sessionId: string) => void
-  onGuidePi: (prompt: string) => void
-}) {
-  return (
-    <ExecutionBrowser
-      chat={chat}
-      chatOpen={chatOpen}
-      onChatOpenChange={onChatOpenChange}
-      chatPosition={chatPosition}
-      onChatPositionChange={onChatPositionChange}
-      onOpenSession={onOpenSession}
-      onGuidePi={onGuidePi}
-    />
-  )
 }
 

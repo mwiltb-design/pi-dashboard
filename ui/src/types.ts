@@ -5,7 +5,6 @@ export type ViewId =
   | 'sessions'
   | 'skills'
   | 'workers'
-  | 'execution'
   | 'previewer'
   | 'settings'
 

@@ -8,7 +8,6 @@ export const navigation: NavigationItem[] = [
   { id: 'sessions', label: 'Sessions', icon: '◌', mobilePriority: true },
   { id: 'skills', label: 'Skills & Tools', icon: '✦' },
   { id: 'workers', label: 'Workers', icon: '⚒', mobilePriority: true },
-  { id: 'execution', label: 'Execution', icon: '⎇', mobilePriority: true },
 ]
 
 export const viewMeta: Record<ViewId, ViewMeta> = {
@@ -19,6 +18,5 @@ export const viewMeta: Record<ViewId, ViewMeta> = {
   sessions: { section: 'Workspace', title: 'Sessions', eyebrow: 'Conversation history' },
   skills: { section: 'Workspace', title: 'Skills & Tools', eyebrow: 'Agent capabilities' },
   workers: { section: 'Delegation', title: 'Workers', eyebrow: 'External agents' },
-  execution: { section: 'Delegation', title: 'Goal Execution', eyebrow: 'Autonomous project loop' },
   settings: { section: 'System', title: 'Settings', eyebrow: 'Configuration' },
 }

@@ -7,7 +7,6 @@ export const DASHBOARD_FEATURES = [
   'settings',
   'skills',
   'workers',
-  'execution',
   'plugins',
   'previewer',
   'cron',
@@ -30,15 +29,14 @@ export const ALWAYS_ENABLED_FEATURES: readonly DashboardFeature[] = [
 export const OPTIONAL_FEATURES: readonly DashboardFeature[] = [
   'terminal',
   'workers',
-  'execution',
   'previewer',
   'cron',
 ] as const
 
 export const STACK_PRESETS: Record<Exclude<DashboardStackPreset, 'custom'>, DashboardFeature[]> = {
-  basic: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'execution'],
-  developer: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'execution', 'previewer'],
-  business: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'execution', 'previewer', 'cron'],
+  basic: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers'],
+  developer: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'previewer'],
+  business: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'previewer', 'cron'],
 }
 
 const CORE_FEATURES: DashboardFeature[] = ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins']
