@@ -40,6 +40,8 @@ import { ProjectService } from './project-service.js'
 import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
 import { ExecutionService } from './execution-service.js'
+import { WorkerRosterService, DEFAULT_ROLES } from './worker-roster-service.js'
+import type { ModelDescriptor, WorkerProviderId } from './worker-roster-types.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
@@ -186,12 +188,15 @@ function workerSupervisorConfig(): WorkerSupervisorConfig {
 let workers = new WorkerSupervisorClient(workerSupervisorConfig())
 let execution = new ExecutionService(join(projectDataDir, 'execution-goals.json'))
 execution.on('changed', (goal) => broadcast({ type: 'execution_changed', goal }))
+let workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
+workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
 
 await Promise.all([
   activity.initialize(),
   sessionArchive.initialize(),
   system.initialize(),
   execution.initialize(),
+  workerRoster.initialize(),
   ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
   ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
 ])
@@ -334,6 +339,8 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   workers = new WorkerSupervisorClient(workerSupervisorConfig())
   execution = new ExecutionService(join(projectDataDir, 'execution-goals.json'))
   execution.on('changed', (goal) => broadcast({ type: 'execution_changed', goal }))
+  workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
+  workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
 
   rpcArgs = ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard', '--extension', runtimeInfoExtension, '--extension', curatedMemoryExtension, '--extension', memoryCheckpointExtension, '--extension', pluginToolsExtension, ...(enabledFeatures.has('workers') ? ['--extension', workersExtension] : []), '--session-dir', currentRpcSessionDir]
   rpc = registerRpcListeners(new PiRpcProcess({
@@ -353,6 +360,7 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
     sessionArchive.initialize(),
     system.initialize(),
     execution.initialize(),
+    workerRoster.initialize(),
     ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
     ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
   ])
@@ -492,6 +500,7 @@ async function systemSnapshot(): Promise<Record<string, unknown>> {
       sessionRoot, activityPath,
       sessions: sessionList.length,
     },
+    workerRoster: workerRoster.snapshot(),
     recentErrors: activity.query({ category: 'error', limit: 5 }),
     security: {
       authenticationEnabled: auth.enabled,
@@ -650,12 +659,16 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
   }
   if (typeof rawModel === 'string' && rawModel.trim()) {
     const modelStr = rawModel.trim()
+    if (modelStr === '(inherit)') return undefined
     const targetProvider = providerId || 'sub-pi'
     if (targetProvider === 'antigravity-cli') {
       return { provider: 'antigravity', id: modelStr }
     }
     if (targetProvider === 'codex-cli') {
       return { provider: 'openai', id: modelStr }
+    }
+    if (targetProvider === 'claude-cli') {
+      return { provider: 'anthropic', id: modelStr }
     }
     if (modelStr.includes('/')) {
       const slashIndex = modelStr.indexOf('/')
@@ -677,13 +690,26 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     requireFeature('workers')
     if (request.method === 'POST' && url.pathname === '/internal/workers/tasks') {
       const body = await readJsonBody(request)
+      const roleLookup = typeof body.role === 'string' ? body.role : (typeof body.providerId === 'string' ? body.providerId : 'sub-pi')
+      const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
+      const targetProvider = (typeof body.providerId === 'string' && ['sub-pi', 'antigravity-cli', 'codex-cli', 'claude-cli'].includes(body.providerId))
+        ? body.providerId
+        : roleSettings.providerId
+      const targetModel = (typeof body.model === 'string' && body.model.trim())
+        ? parseWorkerModel(body.model, targetProvider)
+        : (roleSettings.model ? parseWorkerModel(roleSettings.model, targetProvider) : undefined)
+      const targetThinkingLevel = (typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim())
+        ? body.thinkingLevel.trim()
+        : roleSettings.thinkingLevel
+      const targetMode = typeof body.mode === 'string' ? body.mode : roleSettings.mode
+
       json(response, 202, await workers.start({
-        providerId: typeof body.providerId === 'string' ? body.providerId : 'sub-pi',
-        mode: typeof body.mode === 'string' ? body.mode : undefined,
+        providerId: targetProvider,
+        mode: targetMode,
         prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
         bounds: body.bounds && typeof body.bounds === 'object' ? body.bounds as any : undefined,
-        model: parseWorkerModel(body.model, typeof body.providerId === 'string' ? body.providerId : undefined),
-        thinkingLevel: typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim() ? body.thinkingLevel.trim() : undefined,
+        model: targetModel,
+        thinkingLevel: targetThinkingLevel,
         submissionId: typeof body.submissionId === 'string' ? body.submissionId : undefined,
       }))
       return
@@ -729,10 +755,19 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     }
     if (request.method === 'POST' && url.pathname === '/internal/execution/plan') {
       const body = await readJsonBody(request)
+      const tasks = Array.isArray(body.tasks) ? body.tasks.map((t: any) => {
+        const roleLookup = typeof t.assignedProviderId === 'string' ? t.assignedProviderId : 'coder'
+        const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
+        return {
+          ...t,
+          assignedProviderId: t.assignedProviderId || roleSettings.providerId,
+          mode: t.mode || roleSettings.mode,
+        }
+      }) : []
       const goal = await execution.startGoal({
         title: typeof body.title === 'string' ? body.title : 'New Goal',
         description: typeof body.description === 'string' ? body.description : '',
-        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+        tasks,
       })
       json(response, 201, goal)
       return
@@ -758,6 +793,22 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
         String(body.overallEvaluation || body.evaluation || '')
       )
       json(response, 200, goal)
+      return
+    }
+    json(response, 404, { error: 'Not found' })
+    return
+  }
+
+  if (url.pathname.startsWith('/internal/worker-roster')) {
+    const supplied = request.headers['x-pi-dashboard-worker-token']
+    const suppliedBuffer = Buffer.from(typeof supplied === 'string' ? supplied : '')
+    const expectedBuffer = Buffer.from(workerInternalToken)
+    if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+      json(response, 404, { error: 'Not found' })
+      return
+    }
+    if (request.method === 'GET') {
+      json(response, 200, workerRoster.snapshot())
       return
     }
     json(response, 404, { error: 'Not found' })
@@ -1164,13 +1215,26 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
 
   if (request.method === 'POST' && url.pathname === '/api/workers/tasks') {
     const body = await readJsonBody(request)
+    const roleLookup = typeof body.role === 'string' ? body.role : (typeof body.providerId === 'string' ? body.providerId : 'sub-pi')
+    const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
+    const targetProvider = (typeof body.providerId === 'string' && ['sub-pi', 'antigravity-cli', 'codex-cli', 'claude-cli'].includes(body.providerId))
+      ? body.providerId
+      : roleSettings.providerId
+    const targetModel = (typeof body.model === 'string' && body.model.trim())
+      ? parseWorkerModel(body.model, targetProvider)
+      : (roleSettings.model ? parseWorkerModel(roleSettings.model, targetProvider) : undefined)
+    const targetThinkingLevel = (typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim())
+      ? body.thinkingLevel.trim()
+      : roleSettings.thinkingLevel
+    const targetMode = typeof body.mode === 'string' ? body.mode : roleSettings.mode
+
     const task = await workers.start({
-      providerId: typeof body.providerId === 'string' ? body.providerId : undefined,
-      mode: typeof body.mode === 'string' ? body.mode : undefined,
+      providerId: targetProvider,
+      mode: targetMode,
       prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
       bounds: body.bounds && typeof body.bounds === 'object' ? body.bounds as any : undefined,
-      model: parseWorkerModel(body.model, typeof body.providerId === 'string' ? body.providerId : undefined),
-      thinkingLevel: typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim() ? body.thinkingLevel.trim() : undefined,
+      model: targetModel,
+      thinkingLevel: targetThinkingLevel,
       submissionId: typeof body.submissionId === 'string' ? body.submissionId : undefined,
     })
     record({ category: 'system', type: 'worker_task_started', severity: 'info', summary: `Started ${task.mode} task with ${task.providerName}`, sessionId: currentSessionId, data: { taskId: task.id, providerId: task.providerId, mode: task.mode } })
@@ -1408,10 +1472,19 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     }
     if (request.method === 'POST' && url.pathname === '/api/execution/goal') {
       const body = await readJsonBody(request)
+      const tasks = Array.isArray(body.tasks) ? body.tasks.map((t: any) => {
+        const roleLookup = typeof t.assignedProviderId === 'string' ? t.assignedProviderId : 'coder'
+        const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
+        return {
+          ...t,
+          assignedProviderId: t.assignedProviderId || roleSettings.providerId,
+          mode: t.mode || roleSettings.mode,
+        }
+      }) : []
       const goal = await execution.startGoal({
         title: typeof body.title === 'string' ? body.title : 'New Goal',
         description: typeof body.description === 'string' ? body.description : '',
-        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+        tasks,
       })
       record({ category: 'system', type: 'execution_goal_started', severity: 'info', summary: `Started execution goal "${goal.title}"`, sessionId: currentSessionId })
       json(response, 201, goal)
@@ -1461,6 +1534,64 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
         Array.isArray(body.tasks) ? body.tasks : []
       )
       json(response, 200, goal)
+      return
+    }
+  }
+
+  if (url.pathname.startsWith('/api/worker-roster')) {
+    if (request.method === 'GET' && url.pathname === '/api/worker-roster') {
+      json(response, 200, workerRoster.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/worker-roster') {
+      const body = await readJsonBody(request)
+      const updated = await workerRoster.saveRoles(Array.isArray(body.roles) ? body.roles : [])
+      record({ category: 'system', type: 'worker_roster_updated', severity: 'info', summary: `Updated worker roster configuration (${updated.length} roles)`, sessionId: currentSessionId })
+      json(response, 200, workerRoster.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/worker-roster/custom-model') {
+      const body = await readJsonBody(request)
+      const catalog = await workerRoster.addCustomModel(
+        body.providerId,
+        String(body.modelId || ''),
+        typeof body.modelName === 'string' ? body.modelName : undefined
+      )
+      record({ category: 'system', type: 'worker_custom_model_added', severity: 'info', summary: `Added custom model "${body.modelId}" to provider "${body.providerId}"`, sessionId: currentSessionId })
+      json(response, 200, { catalog, snapshot: workerRoster.snapshot() })
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/worker-roster/scan') {
+      try {
+        const models = await availableModels().catch(() => [])
+        const discovered: Partial<Record<WorkerProviderId, ModelDescriptor[]>> = {
+          'sub-pi': [
+            { id: '(inherit)', name: '(Inherit Primary Pi Model)', recommended: true },
+            ...models.map((m) => ({ id: `${m.provider}/${m.id}`, name: `${m.name} (${m.provider})`, reasoningSupported: m.reasoning })),
+          ],
+          'antigravity-cli': models
+            .filter((m) => m.provider === 'google' || m.provider === 'gemini' || m.provider === 'antigravity')
+            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
+          'codex-cli': models
+            .filter((m) => m.provider === 'openai')
+            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
+          'claude-cli': models
+            .filter((m) => m.provider === 'anthropic')
+            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
+        }
+        const snapshot = await workerRoster.scanAndUpdateModels(discovered)
+        record({ category: 'system', type: 'worker_models_scanned', severity: 'info', summary: `Scanned and refreshed worker model catalog (${models.length} Pi models discovered)`, sessionId: currentSessionId })
+        json(response, 200, snapshot)
+      } catch {
+        const snapshot = await workerRoster.scanAndUpdateModels()
+        json(response, 200, snapshot)
+      }
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/worker-roster/reset') {
+      await workerRoster.saveRoles(DEFAULT_ROLES)
+      record({ category: 'system', type: 'worker_roster_reset', severity: 'info', summary: 'Reset worker roster configuration to defaults', sessionId: currentSessionId })
+      json(response, 200, workerRoster.snapshot())
       return
     }
   }

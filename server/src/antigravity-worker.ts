@@ -238,8 +238,8 @@ export class AntigravityWorkerAdapter implements WorkerAdapter {
     const timeout = `${Math.max(60, Math.ceil(input.bounds.timeoutMs / 1_000))}s`
     const command = this.options.command ?? resolveExecutable('agy')
     const requestedModel = input.model?.id
-    if (requestedModel && !APPROVED_MODELS.has(requestedModel)) {
-      throw new Error(`Antigravity model '${requestedModel}' is not approved`)
+    if (requestedModel && !/^[a-zA-Z0-9_.:/-]+$/.test(requestedModel)) {
+      throw new Error(`Antigravity model '${requestedModel}' is not valid`)
     }
     const requestedEffort = input.thinkingLevel
     if (requestedEffort && !APPROVED_EFFORTS.has(requestedEffort)) {

@@ -4,6 +4,7 @@ import { Chip, Panel } from './Panel'
 import { RemoteAccessCard } from './RemoteAccessCard'
 import { ThemeSettingsCard } from './ThemeSettingsCard'
 import { StackFeatureSelectorCard } from './StackFeatureSelectorCard'
+import { WorkerRosterSettingsCard } from './WorkerRosterSettingsCard'
 
 function modelKey(provider?: string, id?: string): string {
   return provider && id ? `${provider}\u0000${id}` : ''
@@ -260,6 +261,8 @@ function SystemContent({ snapshot, busy, onActive, onDefaults, onCuratedMemorySa
       </div>
 
       <StackFeatureSelectorCard />
+
+      <WorkerRosterSettingsCard />
 
       <ThemeSettingsCard />
 

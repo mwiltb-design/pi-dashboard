@@ -104,7 +104,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       statusLabel: ready ? 'Installed and ready' : this.options.enabled ? 'Installed; select Connect to sign in' : 'Disabled by configuration',
       modes: ['research', 'review', 'implement'] as WorkerMode[],
       enabled: this.options.enabled,
-      capabilities: { nativeSessions: false, continuation: false, structuredEvents: false, cancellation: true, modelSelection: false },
+      capabilities: { nativeSessions: false, continuation: false, structuredEvents: false, cancellation: true, modelSelection: true },
       loginCommand: 'exec claude login',
       manageCommand: 'exec claude',
     }
@@ -115,6 +115,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const before = (await this.options.git.status()).entries
     const command = resolveExecutable('claude')
     const args = [
+      ...(input.model?.id ? ['--model', input.model.id] : []),
       '-p', claudePrompt(input, this.options.workspace),
       '--output-format', 'text',
     ]
