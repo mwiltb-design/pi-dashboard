@@ -21,6 +21,7 @@ export interface ModelDescriptor {
   name: string
   recommended?: boolean
   reasoningSupported?: boolean
+  custom?: boolean
 }
 
 export interface ProviderModelCatalog {

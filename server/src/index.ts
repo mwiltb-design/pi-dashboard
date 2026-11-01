@@ -41,6 +41,7 @@ import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
 import { ExecutionService } from './execution-service.js'
 import { WorkerRosterService, DEFAULT_ROLES } from './worker-roster-service.js'
+import { discoverAgyModels, discoverCodexModels } from './worker-model-discovery.js'
 import type { ModelDescriptor, WorkerProviderId } from './worker-roster-types.js'
 import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
@@ -1593,26 +1594,51 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     }
     if (request.method === 'POST' && url.pathname === '/api/worker-roster/scan') {
       try {
-        const models = await availableModels().catch(() => [])
-        const discovered: Partial<Record<WorkerProviderId, ModelDescriptor[]>> = {
-          'sub-pi': [
-            { id: '(inherit)', name: '(Inherit Primary Pi Model)', recommended: true },
-            ...models.map((m) => ({ id: `${m.provider}/${m.id}`, name: `${m.name} (${m.provider})`, reasoningSupported: m.reasoning })),
-          ],
-          'antigravity-cli': models
-            .filter((m) => m.provider === 'google' || m.provider === 'gemini' || m.provider === 'antigravity')
-            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
-          'codex-cli': models
-            .filter((m) => m.provider === 'openai')
-            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
-          'claude-cli': models
-            .filter((m) => m.provider === 'anthropic')
-            .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning })),
+        const [models, agyModels, codexModels] = await Promise.all([
+          availableModels().catch(() => []),
+          discoverAgyModels().catch(() => []),
+          discoverCodexModels().catch(() => []),
+        ])
+
+        const subPiModels: ModelDescriptor[] = [
+          { id: '(inherit)', name: '(Inherit Primary Pi Model)', recommended: true },
+          { id: 'openrouter/typesafe/jev-1.13', name: 'Jev 1.13 (TypeSafe Decision Engine)' },
+          ...models.map((m) => ({ id: `${m.provider}/${m.id}`, name: `${m.name} (${m.provider})`, reasoningSupported: m.reasoning })),
+        ]
+
+        const agyDiscovered = agyModels.length > 0
+          ? agyModels
+          : models
+              .filter((m) => m.provider === 'google' || m.provider === 'gemini' || m.provider === 'antigravity')
+              .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
+
+        const piCodexModels = models
+          .filter((m) => m.provider === 'openai' || m.provider === 'openai-codex')
+          .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
+
+        const codexMergedMap = new Map<string, ModelDescriptor>()
+        for (const m of codexModels) codexMergedMap.set(m.id, m)
+        for (const m of piCodexModels) {
+          if (!codexMergedMap.has(m.id)) codexMergedMap.set(m.id, m)
         }
+        const codexDiscovered = Array.from(codexMergedMap.values())
+
+        const claudeDiscovered = models
+          .filter((m) => m.provider === 'anthropic')
+          .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
+
+        const discovered: Partial<Record<WorkerProviderId, ModelDescriptor[]>> = {
+          'sub-pi': subPiModels,
+          ...(agyDiscovered.length > 0 ? { 'antigravity-cli': agyDiscovered } : {}),
+          ...(codexDiscovered.length > 0 ? { 'codex-cli': codexDiscovered } : {}),
+          ...(claudeDiscovered.length > 0 ? { 'claude-cli': claudeDiscovered } : {}),
+        }
+
         const snapshot = await workerRoster.scanAndUpdateModels(discovered)
-        record({ category: 'system', type: 'worker_models_scanned', severity: 'info', summary: `Scanned and refreshed worker model catalog (${models.length} Pi models discovered)`, sessionId: currentSessionId })
+        record({ category: 'system', type: 'worker_models_scanned', severity: 'info', summary: `Scanned and refreshed worker model catalog (${subPiModels.length} Pi, ${agyDiscovered.length} Agy, ${codexDiscovered.length} Codex)`, sessionId: currentSessionId })
         json(response, 200, snapshot)
-      } catch {
+      } catch (err) {
+        console.error('Failed to scan models:', err)
         const snapshot = await workerRoster.scanAndUpdateModels()
         json(response, 200, snapshot)
       }
