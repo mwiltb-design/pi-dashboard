@@ -22,8 +22,8 @@ test('WorkerRosterService: loads defaults, saves overrides, and looks up role se
     const planner = service.getRole('planner')
     assert.ok(planner)
     assert.equal(planner.providerId, 'antigravity-cli')
-    assert.equal(planner.model, 'gemini-3.8-flash-high')
-    assert.equal(planner.thinkingLevel, 'high')
+    assert.equal(planner.model, 'gemini-4-argon-medium')
+    assert.equal(planner.thinkingLevel, 'medium')
 
     const jev = service.getRole('jev')
     assert.ok(jev)
@@ -33,8 +33,8 @@ test('WorkerRosterService: loads defaults, saves overrides, and looks up role se
 
     // Test execution settings resolution for a role
     const coderSettings = service.getExecutionSettingsForRole('coder')
-    assert.equal(coderSettings.providerId, 'codex-cli')
-    assert.equal(coderSettings.model, 'gpt-6.1-sol')
+    assert.equal(coderSettings.providerId, 'antigravity-cli')
+    assert.equal(coderSettings.model, 'gemini-3.8-flash-medium')
     assert.equal(coderSettings.thinkingLevel, 'medium')
     assert.equal(coderSettings.mode, 'implement')
 
