@@ -8,7 +8,7 @@ export interface PiLaunchConfig {
   command: string
   args: string[]
   cliPath: string
-  source: 'env' | 'custom' | 'bundled'
+  source: 'env' | 'custom' | 'installed' | 'bundled'
   isElectronBinary: boolean
 }
 
@@ -56,7 +56,17 @@ export function resolvePiCli(): string {
     if (existsSync(resolvedCustom)) return resolvedCustom
   }
 
-  // 3. Bundled Pi coding agent candidate list
+  // 3. User-installed Pi installation (from irm https://pi.dev/install.ps1 | iex)
+  const userInstalledCandidates = [
+    resolve(homedir(), '.pi/agent/bin/pi-launcher.js'),
+    resolve(homedir(), '.pi/agent/bin/pi.cmd'),
+    resolve(homedir(), '.pi/agent/bin/pi'),
+  ]
+  for (const candidate of userInstalledCandidates) {
+    if (existsSync(candidate)) return candidate
+  }
+
+  // 4. Bundled Pi coding agent candidate list
   const candidates = [
     (() => {
       try {
@@ -83,11 +93,22 @@ export function resolvePiLaunchConfig(extraArgs: string[] = []): PiLaunchConfig 
   const customSaved = getCustomPiPath()
   const isEnv = Boolean(process.env.PI_CLI_PATH && process.env.PI_CLI_PATH.trim() && cliPath === resolve(process.env.PI_CLI_PATH.trim()))
   const isCustom = Boolean(customSaved && cliPath === resolve(customSaved))
-  const source: 'env' | 'custom' | 'bundled' = isEnv ? 'env' : isCustom ? 'custom' : 'bundled'
+  const isInstalled = !isEnv && !isCustom && cliPath.includes('.pi') && cliPath.includes('agent')
+  const source: 'env' | 'custom' | 'installed' | 'bundled' = isEnv ? 'env' : isCustom ? 'custom' : isInstalled ? 'installed' : 'bundled'
 
   const ext = cliPath.toLowerCase().split('.').pop() || ''
-  const isScript = ['js', 'mjs', 'cjs', 'ts'].includes(ext)
+  const isCmdOrBat = process.platform === 'win32' && (ext === 'cmd' || ext === 'bat')
+  if (isCmdOrBat) {
+    return {
+      command: process.env.COMSPEC || 'cmd.exe',
+      args: ['/d', '/s', '/c', cliPath, ...extraArgs],
+      cliPath,
+      source,
+      isElectronBinary: false,
+    }
+  }
 
+  const isScript = ['js', 'mjs', 'cjs', 'ts'].includes(ext)
   if (isScript) {
     const compatScript = resolveNode20CompatScript()
     const compatArgs = (compatScript && existsSync(compatScript)) ? ['-r', compatScript] : []

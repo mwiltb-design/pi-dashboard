@@ -63,7 +63,7 @@ export interface SystemSnapshot {
     dashboardVersion: string
     piVersion: string
     piPath?: string
-    piSource?: 'env' | 'custom' | 'bundled'
+    piSource?: 'env' | 'custom' | 'installed' | 'bundled'
     customPiPath?: string
     nodeVersion: string
     platform: string

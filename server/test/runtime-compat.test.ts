@@ -10,7 +10,7 @@ import {
   setCustomPiPath,
 } from '../src/runtime-compat.js'
 
-test('resolvePiCli resolves bundled Pi coding agent by default', () => {
+test('resolvePiCli resolves Pi coding agent by default', () => {
   const previousEnv = process.env.PI_CLI_PATH
   delete process.env.PI_CLI_PATH
   setCustomPiPath(null)
@@ -19,10 +19,9 @@ test('resolvePiCli resolves bundled Pi coding agent by default', () => {
     const cliPath = resolvePiCli()
     assert.ok(cliPath.length > 0, 'CLI path should not be empty')
     assert.ok(existsSync(cliPath), `CLI path ${cliPath} must exist`)
-    assert.ok(cliPath.endsWith('cli.js'), 'Default bundled CLI path should end with cli.js')
 
     const launch = resolvePiLaunchConfig(['--mode', 'rpc'])
-    assert.equal(launch.source, 'bundled')
+    assert.ok(launch.source === 'installed' || launch.source === 'bundled')
     assert.ok(launch.args.includes('--mode'))
     assert.ok(launch.args.includes('rpc'))
   } finally {

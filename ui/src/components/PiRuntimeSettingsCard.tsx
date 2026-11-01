@@ -71,8 +71,9 @@ export function PiRuntimeSettingsCard() {
   const sourceBadge = {
     bundled: { label: 'Bundled Package', color: 'var(--accent)', bg: 'rgba(34, 197, 94, 0.12)', border: 'rgba(34, 197, 94, 0.3)' },
     custom: { label: 'Custom Override', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)', border: 'rgba(245, 158, 11, 0.3)' },
+    installed: { label: 'Installed Pi (~/.pi)', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.12)', border: 'rgba(6, 182, 212, 0.3)' },
     env: { label: 'Environment (PI_CLI_PATH)', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)', border: 'rgba(139, 92, 246, 0.3)' },
-  }[activeSource]
+  }[activeSource] || { label: 'Active Pi', color: 'var(--accent)', bg: 'rgba(34, 197, 94, 0.12)', border: 'rgba(34, 197, 94, 0.3)' }
 
   return (
     <section className="system-section" style={{ gridColumn: '1 / -1' }}>
