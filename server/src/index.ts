@@ -47,6 +47,7 @@ import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runti
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
+let activePort = port
 const host = process.env.HOST ?? '0.0.0.0'
 const defaultHomeAgentDir = resolve(homedir(), '.pi/agent')
 const defaultDashboardDataDir = resolve(homedir(), '.pi-dashboard')
@@ -514,7 +515,7 @@ async function systemSnapshot(): Promise<Record<string, unknown>> {
       processIsolation: 'Electron local-process isolation',
       workspaceIsolationEnforced: true,
       allowedOrigins: [...allowedOrigins],
-      remoteAccess: remoteAccess.get(port),
+      remoteAccess: remoteAccess.get(activePort),
     },
   }
 }
@@ -1442,7 +1443,7 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
       tailnetHost: typeof body.tailnetHost === 'string' ? body.tailnetHost : undefined,
       httpsPort: typeof body.httpsPort === 'number' ? body.httpsPort : undefined,
       password: typeof body.password === 'string' ? body.password : undefined,
-    }, port)
+    }, activePort)
     if (remoteAccess.getToken()) {
       auth.setToken(remoteAccess.getToken())
     } else {
@@ -1645,7 +1646,7 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     return
   }
   if (url.pathname === '/api/system/remote-access') {
-    json(response, 200, remoteAccess.get(port))
+    json(response, 200, remoteAccess.get(activePort))
     return
   }
   if (url.pathname === '/api/projects') {
@@ -2072,6 +2073,7 @@ function startServer(initialPort: number, host: string, maxAttempts = 20): void 
     server.once('error', onError)
     server.listen(currentPort, host, () => {
       server.removeListener('error', onError)
+      activePort = currentPort
       console.log(`Foci Dashboard backend listening on http://${host}:${currentPort} [Project: ${projectSlug}]`)
       record({ category: 'system', type: 'server_start', severity: 'info', summary: `Dashboard backend started on port ${currentPort} for project ${projectSlug}` })
       void rpc.start().then(() => state()).catch((error: Error) => {

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -55,10 +56,23 @@ export class RemoteAccessService {
     } catch {}
   }
 
+  detectTailnetHost(): string {
+    try {
+      const raw = execSync('tailscale status --json', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 })
+      const status = JSON.parse(raw) as { Self?: { DNSName?: string } }
+      const dns = status?.Self?.DNSName
+      if (typeof dns === 'string' && dns.trim()) {
+        return dns.trim().replace(/\.+$/, '')
+      }
+    } catch {}
+    return ''
+  }
+
   get(uiPort = 4317): RemoteAccessState {
-    const host = this.data.tailnetHost || 'my-computer.tailnet.ts.net'
+    const detected = this.data.enabled ? this.detectTailnetHost() : ''
+    const effectiveHost = this.data.tailnetHost || detected
     const httpsPort = this.data.httpsPort || 8443
-    const origin = this.data.tailnetHost ? `https://${this.data.tailnetHost}:${httpsPort}` : ''
+    const origin = effectiveHost ? `https://${effectiveHost}:${httpsPort}` : ''
     const serveCmd = `tailscale serve --bg --https=${httpsPort} http://127.0.0.1:${uiPort}`
 
     let statusMessage = 'Local-only mode. Password not required.'
@@ -72,7 +86,7 @@ export class RemoteAccessService {
 
     return {
       enabled: this.data.enabled,
-      tailnetHost: this.data.tailnetHost,
+      tailnetHost: effectiveHost,
       httpsPort,
       tokenConfigured: Boolean(this.data.authToken),
       allowedOrigin: origin,

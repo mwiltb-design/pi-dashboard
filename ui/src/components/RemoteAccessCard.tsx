@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRemoteAccess } from '../hooks/useRemoteAccess'
 
 export function RemoteAccessCard() {
@@ -10,14 +10,12 @@ export function RemoteAccessCard() {
   const [showPassword, setShowPassword] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  // Sync state when loaded
-  const [synced, setSynced] = useState(false)
-  if (!synced && (state.tailnetHost || state.enabled)) {
+  // Sync state when loaded or updated from backend
+  useEffect(() => {
     setEnabled(state.enabled)
     setTailnetHost(state.tailnetHost)
     setHttpsPort(state.httpsPort || 8443)
-    setSynced(true)
-  }
+  }, [state.enabled, state.tailnetHost, state.httpsPort])
 
   const handleSave = async () => {
     await updateRemote({
@@ -156,24 +154,38 @@ export function RemoteAccessCard() {
               {message && <span style={{ fontSize: '12px', color: '#4caf50' }}>{message}</span>}
             </div>
 
-            {state.tailnetHost && (
-              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
-                  Tailscale Serve Command (Run in terminal on this PC):
-                </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <code style={{ flex: 1, padding: '6px 8px', background: 'var(--bg)', borderRadius: '4px', fontSize: '11px', overflowX: 'auto' }}>
-                    {state.serveCommand}
-                  </code>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => handleCopy(state.serveCommand)}
-                    style={{ fontSize: '11px', padding: '6px 10px' }}
-                  >
-                    {copied ? '✓ Copied!' : '📋 Copy'}
-                  </button>
-                </div>
+            {/* Tailscale Serve Command - always visible when enabled */}
+            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
+                Tailscale Serve Command (Run in terminal on this PC):
+              </label>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <code style={{ flex: 1, padding: '6px 8px', background: 'var(--bg)', borderRadius: '4px', fontSize: '11px', overflowX: 'auto' }}>
+                  {state.serveCommand || `tailscale serve --bg --https=${httpsPort || 8443} http://127.0.0.1:4317`}
+                </code>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => handleCopy(state.serveCommand || `tailscale serve --bg --https=${httpsPort || 8443} http://127.0.0.1:4317`)}
+                  style={{ fontSize: '11px', padding: '6px 10px' }}
+                >
+                  {copied ? '✓ Copied!' : '📋 Copy'}
+                </button>
+              </div>
+            </div>
+
+            {/* Direct Access Link when Hostname is present */}
+            {(tailnetHost || state.tailnetHost) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', marginTop: '2px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Tailscale Access URL:</span>
+                <a
+                  href={`https://${(tailnetHost || state.tailnetHost).trim().replace(/^https?:\/\//, '')}:${httpsPort || 8443}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: 'var(--accent, #63e6be)', textDecoration: 'underline', fontWeight: 500 }}
+                >
+                  https://{(tailnetHost || state.tailnetHost).trim().replace(/^https?:\/\//, '')}:{httpsPort || 8443} ↗
+                </a>
               </div>
             )}
           </div>
