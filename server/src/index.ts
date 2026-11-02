@@ -169,6 +169,8 @@ const workerBounds = {
   resultLimitBytes: positiveLimit(process.env.PI_DASHBOARD_WORKER_RESULT_LIMIT_BYTES, 12 * 1024, 1024),
 }
 function workerSupervisorConfig(): WorkerSupervisorConfig {
+  const workerSessionDir = resolve(projectDataDir, 'worker-sessions')
+  try { mkdirSync(workerSessionDir, { recursive: true }) } catch {}
   return {
     schemaVersion: 1,
     dataDir: projectDataDir,
@@ -176,7 +178,7 @@ function workerSupervisorConfig(): WorkerSupervisorConfig {
     storePath: workerStorePath,
     archivePath: workerArchivePath,
     rulesRoot: workerRules.rootDir,
-    sessionDir: rpcSessionDir,
+    sessionDir: workerSessionDir,
     pluginToolsExtension,
     pluginStateRoot,
     pluginCodeRoot,
@@ -316,6 +318,7 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   try {
     mkdirSync(projectDataDir, { recursive: true })
     mkdirSync(resolve(projectDataDir, 'sessions'), { recursive: true })
+    mkdirSync(resolve(projectDataDir, 'worker-sessions'), { recursive: true })
     mkdirSync(resolve(projectDataDir, 'plugin-data'), { recursive: true })
   } catch {}
 

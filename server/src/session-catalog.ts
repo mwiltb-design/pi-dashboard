@@ -213,7 +213,10 @@ export class SessionCatalog {
     const resolvedWorkspace = resolve(this.workspace).toLowerCase()
     for (const path of files) {
       const session = await this.parse(path)
-      if (session && resolve(session.header.cwd).toLowerCase() === resolvedWorkspace) parsed.push(session)
+      if (session && resolve(session.header.cwd).toLowerCase() === resolvedWorkspace) {
+        if (session.summary.name.startsWith('Sub PI:')) continue
+        parsed.push(session)
+      }
     }
     return parsed
   }

@@ -125,7 +125,7 @@ export class WorkerPlanService extends EventEmitter {
 
   async overrideStep(
     stepIndex: number,
-    override: { roleId?: string; providerId?: string; model?: string; thinkingLevel?: string }
+    override: { roleId?: string; providerId?: string; model?: string; thinkingLevel?: string; prompt?: string; title?: string }
   ): Promise<MultiStepPlan> {
     if (!this.plan) throw new Error('No active plan to override')
     const step = this.plan.steps.find((s) => s.stepIndex === stepIndex)
@@ -135,6 +135,8 @@ export class WorkerPlanService extends EventEmitter {
     if (override.providerId !== undefined) step.providerId = override.providerId || undefined
     if (override.model !== undefined) step.model = override.model || undefined
     if (override.thinkingLevel !== undefined) step.thinkingLevel = override.thinkingLevel || undefined
+    if (override.prompt !== undefined) step.prompt = override.prompt
+    if (override.title !== undefined) step.title = override.title
 
     this.plan.updatedAt = new Date().toISOString()
     await this.persist()

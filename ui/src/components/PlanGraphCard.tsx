@@ -68,6 +68,13 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
   const [draftSteps, setDraftSteps] = useState<Array<{ roleId: WorkerRoleId; title: string; prompt: string }>>([])
   const [isExecuting, setIsExecuting] = useState(false)
 
+  // Step inspection and plan overview modals
+  const [selectedStepForDetail, setSelectedStepForDetail] = useState<PlanStep | null>(null)
+  const [showFullOverview, setShowFullOverview] = useState(false)
+  const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [isEditingStepPrompt, setIsEditingStepPrompt] = useState(false)
+  const [stepEditPrompt, setStepEditPrompt] = useState('')
+
   // Fetch plan from server
   const fetchPlan = useCallback(async () => {
     try {
@@ -107,8 +114,8 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
     }
   }
 
-  // Handle user override on a specific step (role, provider, model)
-  const handleStepOverride = async (stepIndex: number, override: { roleId?: string; providerId?: string; model?: string }) => {
+  // Handle user override on a specific step (role, provider, model, prompt, title)
+  const handleStepOverride = async (stepIndex: number, override: { roleId?: string; providerId?: string; model?: string; prompt?: string; title?: string }) => {
     try {
       const res = await apiFetch(`/api/plan/step/${stepIndex}`, {
         method: 'PATCH',
@@ -501,10 +508,30 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
             </h2>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginRight: '4px' }}>
               {completedSteps} of {totalSteps} steps completed ({progressPercent}%)
             </span>
+            <button
+              type="button"
+              onClick={() => setShowFullOverview(true)}
+              title="View full execution sequence and prompts for all steps"
+              style={{
+                background: 'var(--field)',
+                border: '1px solid var(--line)',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '11px',
+                fontWeight: 600,
+                color: 'var(--text)',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+            >
+              <span>📋 Full Plan Overview</span>
+            </button>
             <button
               type="button"
               disabled={loading}
@@ -638,6 +665,34 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                   }}>
                     {step.title}
                   </div>
+
+                  {/* Inspector button to view full planned prompt & details */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStepForDetail(step)
+                      setIsEditingStepPrompt(false)
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px',
+                      padding: '4px 8px',
+                      borderRadius: '5px',
+                      background: 'rgba(99, 230, 190, 0.08)',
+                      border: '1px solid rgba(99, 230, 190, 0.25)',
+                      color: 'var(--accent, #63e6be)',
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      width: '100%',
+                      transition: 'background 0.15s ease',
+                    }}
+                    title="Inspect planned prompt and full instructions"
+                  >
+                    <span>👁 View Planned Prompt</span>
+                  </button>
 
                   {/* Evaluation notes if available */}
                   {step.evaluation && (
@@ -788,6 +843,606 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
           })}
         </div>
       </div>
+
+      {/* Step Details & Planned Prompt Inspector Modal */}
+      {selectedStepForDetail && (() => {
+        const currentStep = plan?.steps.find((s) => s.stepIndex === selectedStepForDetail.stepIndex) ?? selectedStepForDetail
+        const roleMeta = getRoleMeta(currentStep.roleId)
+        const currentProviderId: WorkerProviderId = (currentStep.providerId as WorkerProviderId) || roleMeta.providerId
+        const availableModels = catalog.find((c) => c.providerId === currentProviderId)?.models ?? []
+        const isCompleted = currentStep.status === 'completed'
+        const isRunning = currentStep.status === 'running'
+        const isFailed = currentStep.status === 'failed' || currentStep.status === 'rejected'
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1000,
+              background: 'rgba(5, 10, 15, 0.82)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setSelectedStepForDetail(null)
+                setIsEditingStepPrompt(false)
+              }
+            }}
+          >
+            <div style={{
+              width: '100%',
+              maxWidth: '720px',
+              maxHeight: '88vh',
+              background: '#12181f',
+              border: '1px solid var(--line)',
+              borderRadius: '12px',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.6)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}>
+              {/* Modal Header */}
+              <div style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid var(--line)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: '#151d26',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '6px',
+                    background: 'rgba(99, 230, 190, 0.12)',
+                    border: '1px solid rgba(99, 230, 190, 0.3)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '12px',
+                    fontWeight: 'bold',
+                    color: 'var(--accent, #63e6be)',
+                  }}>
+                    {currentStep.stepIndex}
+                  </span>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--muted)', fontWeight: 600 }}>
+                        Plan Step {currentStep.stepIndex} of {totalSteps}
+                      </span>
+                      <span style={{
+                        fontSize: '10px',
+                        padding: '2px 7px',
+                        borderRadius: '999px',
+                        fontWeight: 600,
+                        background: isCompleted ? 'rgba(99, 230, 190, 0.15)' : isRunning ? 'rgba(112, 165, 253, 0.15)' : isFailed ? 'rgba(255, 107, 107, 0.15)' : 'rgba(255, 255, 255, 0.08)',
+                        color: isCompleted ? 'var(--accent, #63e6be)' : isRunning ? 'var(--blue, #70a5fd)' : isFailed ? 'var(--warning, #ff6b6b)' : 'var(--muted)',
+                      }}>
+                        {isCompleted ? '✓ Completed' : isRunning ? '⚡ Running' : isFailed ? '⚠ Failed / Rejected' : 'Pending'}
+                      </span>
+                    </div>
+                    <h3 style={{ margin: '3px 0 0', fontSize: '15px', color: 'var(--text)' }}>
+                      {currentStep.title}
+                    </h3>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => { setSelectedStepForDetail(null); setIsEditingStepPrompt(false); }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--muted)',
+                    fontSize: '18px',
+                    cursor: 'pointer',
+                    padding: '4px 8px',
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Modal Scrollable Body */}
+              <div style={{ padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {/* Worker Config Bar */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                  gap: '12px',
+                  padding: '12px',
+                  borderRadius: '8px',
+                  background: 'var(--field)',
+                  border: '1px solid var(--line)',
+                }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>Worker Role</label>
+                    <select
+                      value={currentStep.roleId}
+                      onChange={(e) => void handleStepOverride(currentStep.stepIndex, { roleId: e.target.value })}
+                      style={{
+                        width: '100%',
+                        fontSize: '11px',
+                        padding: '5px 8px',
+                        background: '#0d1318',
+                        color: 'var(--text)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '5px',
+                      }}
+                    >
+                      <option value="scout">⚡ Scout (research)</option>
+                      <option value="planner">⚡ Planner (reasoning)</option>
+                      <option value="coder">⚡ Coder (implement)</option>
+                      <option value="reviewer">⌥ Reviewer (review)</option>
+                      <option value="scribe">⌥ Scribe (doc/qa)</option>
+                      <option value="engineer">π Engineer (implement)</option>
+                      <option value="jev">π Jev (decision engine)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>CLI Provider</label>
+                    <select
+                      value={currentProviderId}
+                      onChange={(e) => void handleStepOverride(currentStep.stepIndex, { providerId: e.target.value, model: '' })}
+                      style={{
+                        width: '100%',
+                        fontSize: '11px',
+                        padding: '5px 8px',
+                        background: '#0d1318',
+                        color: 'var(--text)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '5px',
+                      }}
+                    >
+                      <option value="antigravity-cli">⚡ antigravity-cli</option>
+                      <option value="codex-cli">⌥ codex-cli</option>
+                      <option value="sub-pi">π sub-pi</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>Model</label>
+                    <select
+                      value={currentStep.model || roleMeta.model || availableModels[0]?.id || ''}
+                      onChange={(e) => void handleStepOverride(currentStep.stepIndex, { model: e.target.value })}
+                      style={{
+                        width: '100%',
+                        fontSize: '11px',
+                        padding: '5px 8px',
+                        background: '#0d1318',
+                        color: 'var(--text)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '5px',
+                      }}
+                    >
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name || m.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Planned Prompt Section */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>Planned Prompt & Instructions</span>
+                      <span style={{ fontSize: '10px', color: 'var(--muted)' }}>(Exact instructions dispatched to worker)</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(currentStep.prompt)
+                          setCopiedPrompt(true)
+                          setTimeout(() => setCopiedPrompt(false), 2000)
+                        }}
+                        style={{
+                          fontSize: '10.5px',
+                          padding: '3px 9px',
+                          borderRadius: '4px',
+                          background: 'rgba(255, 255, 255, 0.06)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--text)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {copiedPrompt ? '✓ Copied' : 'Copy Prompt'}
+                      </button>
+                      {!isEditingStepPrompt ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStepEditPrompt(currentStep.prompt)
+                            setIsEditingStepPrompt(true)
+                          }}
+                          style={{
+                            fontSize: '10.5px',
+                            padding: '3px 9px',
+                            borderRadius: '4px',
+                            background: 'rgba(99, 230, 190, 0.1)',
+                            border: '1px solid rgba(99, 230, 190, 0.3)',
+                            color: 'var(--accent, #63e6be)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ✎ Edit Prompt
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await handleStepOverride(currentStep.stepIndex, { prompt: stepEditPrompt })
+                            setIsEditingStepPrompt(false)
+                          }}
+                          style={{
+                            fontSize: '10.5px',
+                            padding: '3px 9px',
+                            borderRadius: '4px',
+                            background: 'var(--accent, #63e6be)',
+                            border: 'none',
+                            color: '#0a1015',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Save Changes
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isEditingStepPrompt ? (
+                    <textarea
+                      value={stepEditPrompt}
+                      onChange={(e) => setStepEditPrompt(e.target.value)}
+                      rows={10}
+                      style={{
+                        width: '100%',
+                        padding: '12px',
+                        background: '#0a0e13',
+                        border: '1px solid var(--accent, #63e6be)',
+                        borderRadius: '6px',
+                        color: 'var(--text)',
+                        fontSize: '12px',
+                        fontFamily: 'monospace',
+                        lineHeight: '1.5',
+                        resize: 'vertical',
+                      }}
+                    />
+                  ) : (
+                    <pre style={{
+                      margin: 0,
+                      padding: '14px',
+                      background: '#0a0e13',
+                      border: '1px solid var(--line)',
+                      borderRadius: '6px',
+                      color: '#e1e7ec',
+                      fontSize: '12px',
+                      fontFamily: 'monospace',
+                      lineHeight: '1.55',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: '260px',
+                      overflowY: 'auto',
+                    }}>
+                      {currentStep.prompt || '(No prompt defined for this step)'}
+                    </pre>
+                  )}
+                </div>
+
+                {/* Pi Evaluation Card (if present) */}
+                {currentStep.evaluation && (
+                  <div style={{
+                    padding: '14px',
+                    borderRadius: '8px',
+                    background: currentStep.evaluation.verdict === 'approve' ? 'rgba(99, 230, 190, 0.08)' : 'rgba(255, 107, 107, 0.08)',
+                    border: `1px solid ${currentStep.evaluation.verdict === 'approve' ? 'rgba(99, 230, 190, 0.25)' : 'rgba(255, 107, 107, 0.25)'}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 'bold', textTransform: 'uppercase', color: currentStep.evaluation.verdict === 'approve' ? 'var(--accent, #63e6be)' : 'var(--warning, #ff6b6b)' }}>
+                        Pi Autonomous Review Verdict: {currentStep.evaluation.verdict.toUpperCase()}
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--text)', lineHeight: '1.45' }}>
+                      {currentStep.evaluation.notes || 'No review notes provided.'}
+                    </p>
+                  </div>
+                )}
+
+                {/* Linked Task & Timing Details */}
+                {currentStep.taskId && (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '10px 14px',
+                    borderRadius: '6px',
+                    background: 'var(--field)',
+                    border: '1px solid var(--line)',
+                    fontSize: '11px',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ color: 'var(--muted)' }}>Worker Task ID:</span>
+                      <code>{currentStep.taskId}</code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStepForDetail(null)
+                        onSelectTaskId(currentStep.taskId!)
+                      }}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--blue, #70a5fd)',
+                        fontSize: '11px',
+                        cursor: 'pointer',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Inspect Task Execution Log ↗
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div style={{
+                padding: '12px 20px',
+                borderTop: '1px solid var(--line)',
+                background: '#151d26',
+                display: 'flex',
+                justifyContent: 'flex-end',
+              }}>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedStepForDetail(null); setIsEditingStepPrompt(false); }}
+                  style={{
+                    padding: '6px 16px',
+                    fontSize: '12px',
+                    borderRadius: '6px',
+                    background: 'var(--field)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--text)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Full Plan Overview Modal */}
+      {showFullOverview && plan && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(5, 10, 15, 0.82)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowFullOverview(false)
+          }}
+        >
+          <div style={{
+            width: '100%',
+            maxWidth: '780px',
+            maxHeight: '90vh',
+            background: '#12181f',
+            border: '1px solid var(--line)',
+            borderRadius: '12px',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.6)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}>
+            {/* Header */}
+            <div style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid var(--line)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              background: '#151d26',
+            }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--muted)', fontWeight: 600 }}>
+                    Full Plan Overview & Task Prompts
+                  </span>
+                  <span style={{ fontSize: '11px', color: 'var(--accent, #63e6be)', fontWeight: 600 }}>
+                    {completedSteps} of {totalSteps} completed ({progressPercent}%)
+                  </span>
+                </div>
+                <h2 style={{ margin: '3px 0 0', fontSize: '16px', color: 'var(--text)' }}>
+                  {plan.title}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowFullOverview(false)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--muted)',
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                  padding: '4px 8px',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Steps List */}
+            <div style={{ padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {plan.steps.map((step) => {
+                const roleMeta = getRoleMeta(step.roleId)
+                const isCompleted = step.status === 'completed'
+                const isRunning = step.status === 'running'
+                const isFailed = step.status === 'failed' || step.status === 'rejected'
+
+                return (
+                  <div
+                    key={step.stepIndex}
+                    style={{
+                      borderRadius: '8px',
+                      border: `1px solid ${isCompleted ? 'rgba(99, 230, 190, 0.3)' : isRunning ? 'var(--accent, #63e6be)' : 'var(--line)'}`,
+                      background: isRunning ? 'rgba(99, 230, 190, 0.05)' : 'var(--field)',
+                      padding: '14px 16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '50%',
+                          background: isCompleted ? 'var(--accent, #63e6be)' : 'rgba(255, 255, 255, 0.1)',
+                          color: isCompleted ? '#0a1015' : 'var(--text)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '11px',
+                          fontWeight: 'bold',
+                        }}>
+                          {isCompleted ? '✓' : step.stepIndex}
+                        </span>
+                        <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text)' }}>
+                          {step.title}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{
+                          fontSize: '10px',
+                          padding: '2px 7px',
+                          borderRadius: '4px',
+                          background: 'rgba(255, 255, 255, 0.06)',
+                          color: 'var(--text)',
+                          fontWeight: 600,
+                        }}>
+                          {roleMeta.icon} {roleMeta.name}
+                        </span>
+                        <span style={{
+                          fontSize: '10px',
+                          padding: '2px 7px',
+                          borderRadius: '4px',
+                          background: isCompleted ? 'rgba(99, 230, 190, 0.15)' : isRunning ? 'rgba(112, 165, 253, 0.15)' : isFailed ? 'rgba(255, 107, 107, 0.15)' : 'rgba(255, 255, 255, 0.06)',
+                          color: isCompleted ? 'var(--accent, #63e6be)' : isRunning ? 'var(--blue, #70a5fd)' : isFailed ? 'var(--warning, #ff6b6b)' : 'var(--muted)',
+                          fontWeight: 600,
+                        }}>
+                          {isCompleted ? 'Done' : isRunning ? 'Running' : isFailed ? 'Issue' : 'Pending'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowFullOverview(false)
+                            setSelectedStepForDetail(step)
+                          }}
+                          style={{
+                            fontSize: '10px',
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            background: 'transparent',
+                            border: '1px solid var(--line)',
+                            color: 'var(--blue, #70a5fd)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Details & Edit ↗
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Prompt Box */}
+                    <div style={{
+                      background: '#0d1318',
+                      border: '1px solid rgba(255, 255, 255, 0.05)',
+                      borderRadius: '6px',
+                      padding: '10px 12px',
+                      fontSize: '11.5px',
+                      color: '#d0d7de',
+                      fontFamily: 'monospace',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: '120px',
+                      overflowY: 'auto',
+                      lineHeight: '1.45',
+                    }}>
+                      {step.prompt || '(No prompt specified)'}
+                    </div>
+
+                    {step.evaluation && (
+                      <div style={{
+                        fontSize: '10.5px',
+                        color: step.evaluation.verdict === 'approve' ? 'var(--accent, #63e6be)' : 'var(--warning, #ff6b6b)',
+                      }}>
+                        Pi Evaluation: <strong>{step.evaluation.verdict}</strong> — {step.evaluation.notes}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Footer */}
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid var(--line)',
+              background: '#151d26',
+              display: 'flex',
+              justifyContent: 'flex-end',
+            }}>
+              <button
+                type="button"
+                onClick={() => setShowFullOverview(false)}
+                style={{
+                  padding: '6px 16px',
+                  fontSize: '12px',
+                  borderRadius: '6px',
+                  background: 'var(--field)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--text)',
+                  cursor: 'pointer',
+                }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

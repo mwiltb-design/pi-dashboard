@@ -27,14 +27,14 @@ function duration(milliseconds?: number): string {
 }
 
 export function WorkersBrowser({
-  onOpenSession,
+  onOpenSession: _onOpenSession,
   chat,
   chatOpen,
   onChatOpenChange,
   chatPosition,
   onChatPositionChange,
 }: {
-  onOpenSession: (sessionId: string) => void
+  onOpenSession?: (sessionId: string) => void
   chat?: PiChatController
   chatOpen?: boolean
   onChatOpenChange?: (open: boolean) => void
@@ -588,12 +588,8 @@ export function WorkersBrowser({
                         )}
 
                         <footer>
-                          {selectedTask.sessionId && selectedTask.providerId === 'sub-pi' ? (
-                            <button className="button button--quiet" type="button" onClick={() => onOpenSession(selectedTask.sessionId!)}>
-                              Open saved Sub PI session ↗
-                            </button>
-                          ) : selectedTask.sessionId ? (
-                            <span>Provider session: <code>{selectedTask.sessionId}</code></span>
+                          {selectedTask.sessionId ? (
+                            <span>{selectedTask.providerId === 'sub-pi' ? 'Sub PI session: ' : 'Provider session: '}<code>{selectedTask.sessionId}</code></span>
                           ) : (
                             <span>Native CLI execution complete.</span>
                           )}
