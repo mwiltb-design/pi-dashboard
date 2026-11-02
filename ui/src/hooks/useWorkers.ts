@@ -168,8 +168,9 @@ export function useWorkers() {
   }, [snapshot?.activeTaskId, refresh])
 
   async function start(input: {
-    providerId: string
-    mode: WorkerMode
+    role?: string
+    providerId?: string
+    mode?: WorkerMode
     prompt: string
     bounds?: Partial<WorkerBounds>
     model?: { provider: string; id: string }

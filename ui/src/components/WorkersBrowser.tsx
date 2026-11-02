@@ -1,14 +1,8 @@
-import { FormEvent, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Chip, Panel } from './Panel'
-import { useWorkers, type WorkerChangeSet, type WorkerMode, type WorkerProvider, type WorkerRuleFile, type WorkerStatus, type WorkerTask } from '../hooks/useWorkers'
-import { useSystemStatus, type AvailableModel } from '../hooks/useSystemStatus'
+import { useWorkers, type WorkerChangeSet, type WorkerProvider, type WorkerRuleFile, type WorkerStatus, type WorkerTask } from '../hooks/useWorkers'
 import { WorkerConsole, type WorkerConsoleMode } from './WorkerConsole'
-
-const modes: Array<{ id: WorkerMode; label: string; detail: string }> = [
-  { id: 'research', label: 'Research', detail: 'Read-only investigation and concise findings.' },
-  { id: 'review', label: 'Review', detail: 'Read-only critique, risk checks, and recommendations.' },
-  { id: 'implement', label: 'Implement', detail: 'May edit project files and run focused validation.' },
-]
+import { PlanGraphCard } from './PlanGraphCard'
 
 function statusTone(status: WorkerStatus | 'ready' | 'disabled' | 'unavailable' | 'planned') {
   if (status === 'completed' || status === 'ready') return 'accent' as const
@@ -30,32 +24,10 @@ function duration(milliseconds?: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-function modelKey(provider: string, id: string): string {
-  return `${provider}/${id}`
-}
-
-function splitModel(value: string): { provider?: string; model?: string } {
-  const [provider, ...rest] = value.split('/')
-  return { provider, model: rest.join('/') }
-}
-
 export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: string) => void }) {
   const workers = useWorkers()
-  const system = useSystemStatus()
 
   const [activeTab, setActiveTab] = useState<'tasks' | 'rules'>('tasks')
-  const [selectedProviderId, setSelectedProviderId] = useState('sub-pi')
-  const [mode, setMode] = useState<WorkerMode>('research')
-  const [selectedModelKey, setSelectedModelKey] = useState('default')
-  const [selectedThinking, setSelectedThinking] = useState('default')
-  const [codexModel, setCodexModel] = useState('')
-  const [antigravityModel, setAntigravityModel] = useState('gemini-3.8-flash')
-  const [antigravityEffort, setAntigravityEffort] = useState('high')
-  const [turnLimit, setTurnLimit] = useState(8)
-  const [timeoutMinutes, setTimeoutMinutes] = useState(10)
-  const [resultLimitKb, setResultLimitKb] = useState(12)
-  const [showBounds, setShowBounds] = useState(false)
-  const [prompt, setPrompt] = useState('')
   const [continuePrompt, setContinuePrompt] = useState('')
   const [continuingTaskId, setContinuingTaskId] = useState<string>()
   const [continueAsHandoff, setContinueAsHandoff] = useState(false)
@@ -110,20 +82,6 @@ export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: s
 
   const active = Boolean(workers.snapshot?.activeTaskId)
   const providers = workers.snapshot?.providers ?? []
-  const currentProvider = providers.find((p) => p.id === selectedProviderId) || providers[0]
-
-  const availableModels = system.snapshot?.pi.availableModels ?? []
-  const availableThinking: string[] = system.snapshot?.pi.thinkingLevels ?? ['off', 'minimal', 'low', 'medium', 'high']
-
-  const groupedModels = useMemo(() => {
-    const map = new Map<string, AvailableModel[]>()
-    for (const model of availableModels) {
-      const list = map.get(model.provider) ?? []
-      list.push(model)
-      map.set(model.provider, list)
-    }
-    return map
-  }, [availableModels])
 
   const currentRule = useMemo(() => {
     return workers.snapshot?.rules.find((r) => r.id === selectedRuleId) ?? workers.snapshot?.rules[0]
@@ -161,38 +119,6 @@ export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: s
     }
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    let modelPayload: { provider: string; id: string } | undefined
-    if (selectedModelKey !== 'default' && selectedProviderId === 'sub-pi') {
-      const parsed = splitModel(selectedModelKey)
-      if (parsed.provider && parsed.model) {
-        modelPayload = { provider: parsed.provider, id: parsed.model }
-      }
-    }
-    if (selectedProviderId === 'codex-cli' && codexModel.trim()) modelPayload = { provider: 'openai', id: codexModel.trim() }
-    if (selectedProviderId === 'antigravity-cli' && antigravityModel) modelPayload = { provider: 'antigravity', id: antigravityModel }
-    const thinkingPayload = selectedProviderId === 'sub-pi'
-      ? (selectedThinking !== 'default' ? selectedThinking : undefined)
-      : selectedProviderId === 'antigravity-cli' ? antigravityEffort : undefined
-
-    const boundsPayload = {
-      turnLimit,
-      timeoutMs: timeoutMinutes * 60_000,
-      resultLimitBytes: resultLimitKb * 1024,
-    }
-
-    const ok = await workers.start({
-      providerId: selectedProviderId,
-      mode,
-      prompt,
-      bounds: boundsPayload,
-      model: modelPayload,
-      thinkingLevel: thinkingPayload,
-    })
-
-    if (ok) setPrompt('')
-  }
 
   async function handleContinue(task: WorkerTask, forceHandoff = false) {
     if (continuingTaskId !== task.id) {
@@ -358,214 +284,18 @@ export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: s
         {/* Tab 1: Tasks & Queue */}
         {activeTab === 'tasks' ? (
           <section className="workers-main">
-            <form className="worker-compose" onSubmit={submit}>
-              <header>
-                <div>
-                  <span className="eyebrow">New task</span>
-                  <h2>Delegate to {currentProvider?.name ?? 'Worker'}</h2>
-                  <p>
-                    {currentProvider?.id === 'sub-pi'
-                      ? 'Sub PI executes in a separate Pi session. Primary PI receives only the bounded result.'
-                      : currentProvider?.id === 'antigravity-cli'
-                        ? 'Antigravity CLI executes with full reasoning and workspace permissions (research, review, implement).'
-                        : `${currentProvider?.name} runs bounded in the workspace and returns structured findings.`}
-                  </p>
-                </div>
-              </header>
-
-              {/* Provider Selection */}
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 'bold' }}>Worker Provider:</span>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {providers.filter((p) => p.enabled).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedProviderId(p.id)}
-                      disabled={workers.busy}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        border: `1px solid ${selectedProviderId === p.id ? 'var(--accent, #63e6be)' : 'var(--line)'}`,
-                        background: selectedProviderId === p.id ? 'rgba(99, 230, 190, 0.12)' : 'var(--card-bg)',
-                        color: selectedProviderId === p.id ? 'var(--accent, #63e6be)' : 'var(--text)',
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                        fontWeight: selectedProviderId === p.id ? 'bold' : 'normal',
-                      }}
-                    >
-                      {p.id === 'sub-pi' ? 'π ' : p.id === 'antigravity-cli' ? '⚡ ' : '⌥ '}{p.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Mode Selection */}
-              <div className="worker-mode-grid">
-                {modes.map((item) => (
-                  <button
-                    className={mode === item.id ? 'is-selected' : ''}
-                    type="button"
-                    key={item.id}
-                    onClick={() => setMode(item.id)}
-                    disabled={workers.busy || currentProvider?.status !== 'ready'}
-                  >
-                    <strong>{item.label}</strong>
-                    <span>{item.detail}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Sub-PI Model and Thinking Selectors */}
-              {selectedProviderId === 'sub-pi' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '10px', marginBottom: '8px' }}>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                    <span>Assigned Model for Sub-PI:</span>
-                    <select
-                      value={selectedModelKey}
-                      onChange={(e) => setSelectedModelKey(e.target.value)}
-                      disabled={workers.busy || currentProvider?.status !== 'ready'}
-                      style={{ padding: '8px 10px', background: 'var(--field)', color: 'var(--text)', border: '1px solid var(--line)', borderRadius: '7px', font: '11px sans-serif' }}
-                    >
-                      <option value="default">⚡ Same as Primary Pi (Default)</option>
-                      {[...groupedModels.entries()].map(([provider, models]) => (
-                        <optgroup label={provider} key={provider}>
-                          {models.map((model) => (
-                            <option value={modelKey(model.provider, model.id)} key={modelKey(model.provider, model.id)}>
-                              {model.name} · {model.id}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                    <span>Thinking / Reasoning Level:</span>
-                    <select
-                      value={selectedThinking}
-                      onChange={(e) => setSelectedThinking(e.target.value)}
-                      disabled={workers.busy || currentProvider?.status !== 'ready'}
-                      style={{ padding: '8px 10px', background: 'var(--field)', color: 'var(--text)', border: '1px solid var(--line)', borderRadius: '7px', font: '11px sans-serif' }}
-                    >
-                      <option value="default">Default Thinking</option>
-                      {availableThinking.map((level) => (
-                        <option key={level} value={level}>{level}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              )}
-
-              {selectedProviderId === 'antigravity-cli' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '10px', marginBottom: '8px' }}>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                    <span>Antigravity Model:</span>
-                    <select value={antigravityModel} onChange={(e) => setAntigravityModel(e.target.value)} disabled={workers.busy || currentProvider?.status !== 'ready'} style={{ padding: '8px 10px', background: 'var(--field)', color: 'var(--text)', border: '1px solid var(--line)', borderRadius: '7px', font: '11px sans-serif' }}>
-                      <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
-                      <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
-                      <option value="gemini-3.1-pro">Gemini 3.1 Pro</option>
-                    </select>
-                  </label>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                    <span>Reasoning Effort:</span>
-                    <select value={antigravityEffort} onChange={(e) => setAntigravityEffort(e.target.value)} disabled={workers.busy || currentProvider?.status !== 'ready'} style={{ padding: '8px 10px', background: 'var(--field)', color: 'var(--text)', border: '1px solid var(--line)', borderRadius: '7px', font: '11px sans-serif' }}>
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                    </select>
-                  </label>
-                </div>
-              )}
-
-              {/* Dynamic Bounds Accordion */}
-              <div style={{ marginTop: '8px', marginBottom: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowBounds(!showBounds)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--muted)',
-                    fontSize: '11px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    padding: '2px 0',
-                  }}
-                >
-                  <span>{showBounds ? '▾' : '▸'}</span>
-                  <span>Execution bounds: {selectedProviderId === 'sub-pi' ? `${turnLimit} turns · ` : ''}{timeoutMinutes}m timeout · {resultLimitKb}KB result cap</span>
-                </button>
-
-                {showBounds && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', padding: '10px', background: 'var(--card-bg, #141a21)', borderRadius: '6px', border: '1px solid var(--line)', marginTop: '6px' }}>
-                    {selectedProviderId === 'sub-pi' && <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                      <span>Max Turns ({turnLimit}):</span>
-                      <input
-                        type="range"
-                        min="1"
-                        max="30"
-                        value={turnLimit}
-                        onChange={(e) => setTurnLimit(Number(e.target.value))}
-                        disabled={workers.busy}
-                      />
-                    </label>}
-                    {selectedProviderId === 'codex-cli' && <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                      <span>Codex model override (optional):</span>
-                      <input value={codexModel} onChange={(event) => setCodexModel(event.target.value)} placeholder="Use CLI default" disabled={workers.busy} />
-                    </label>}
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                      <span>Timeout ({timeoutMinutes} min):</span>
-                      <input
-                        type="range"
-                        min="1"
-                        max="30"
-                        value={timeoutMinutes}
-                        onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
-                        disabled={workers.busy}
-                      />
-                    </label>
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--muted)' }}>
-                      <span>Result Limit ({resultLimitKb} KB):</span>
-                      <input
-                        type="range"
-                        min="4"
-                        max="64"
-                        value={resultLimitKb}
-                        onChange={(e) => setResultLimitKb(Number(e.target.value))}
-                        disabled={workers.busy}
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* Prompt Box */}
-              <label className="worker-prompt">
-                <span>Bounded prompt</span>
-                <textarea
-                  rows={5}
-                  maxLength={12000}
-                  value={prompt}
-                  onChange={(event) => setPrompt(event.target.value)}
-                  placeholder={`Describe a narrow task for ${currentProvider?.name ?? 'the worker'} and the concise deliverable Primary PI should receive…`}
-                  disabled={workers.busy || currentProvider?.status !== 'ready'}
-                />
-              </label>
-
-              <div className="worker-compose__footer">
-                <small>Auto-approves workspace actions · Injects Level 2 rule guidelines</small>
-                <button
-                  className="button button--primary"
-                  type="submit"
-                  disabled={!prompt.trim() || workers.busy || currentProvider?.status !== 'ready'}
-                >
-                  {workers.busy ? 'Starting…' : `Start ${currentProvider?.name ?? 'Worker'}`}
-                </button>
-              </div>
-            </form>
+            <PlanGraphCard
+              tasks={workers.snapshot?.tasks ?? []}
+              onSelectTaskId={(taskId) => workers.setSelectedId(taskId)}
+              onStartTask={async (input) => {
+                return workers.start({
+                  role: input.role,
+                  providerId: input.providerId || 'sub-pi',
+                  prompt: input.prompt,
+                  mode: input.mode || 'implement',
+                })
+              }}
+            />
 
             {workers.error && <div className="form-error">{workers.error}</div>}
 
