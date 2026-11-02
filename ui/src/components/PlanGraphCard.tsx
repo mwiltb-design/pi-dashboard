@@ -1,21 +1,31 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import type { WorkerTask } from '../hooks/useWorkers'
-import { useWorkerRoster, type WorkerRoleId } from '../hooks/useWorkerRoster'
+import { useWorkerRoster, type WorkerRoleId, type WorkerProviderId } from '../hooks/useWorkerRoster'
+import { apiFetch } from '../api'
+
+export interface PlanStepEvaluation {
+  verdict: 'approve' | 'reject' | 'modify'
+  notes?: string
+}
 
 export interface PlanStep {
-  id: string
   stepIndex: number
-  roleId: WorkerRoleId
+  roleId: string
+  providerId?: WorkerProviderId
+  model?: string
+  thinkingLevel?: string
   title: string
   prompt: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'rejected'
   taskId?: string
+  evaluation?: PlanStepEvaluation
+  startedAt?: string
+  finishedAt?: string
 }
 
 export interface MultiStepPlan {
   id: string
   title: string
-  description?: string
   status: 'idle' | 'running' | 'completed' | 'failed'
   steps: PlanStep[]
   createdAt: string
@@ -28,24 +38,20 @@ interface PlanGraphCardProps {
   onStartTask: (input: { role?: string; providerId?: string; prompt: string; mode?: 'research' | 'review' | 'implement' }) => Promise<boolean>
 }
 
-const DEFAULT_TEMPLATES: Record<string, { title: string; description: string; steps: Array<{ roleId: WorkerRoleId; title: string; prompt: string }> }> = {
+const DEFAULT_TEMPLATES: Record<string, { title: string; steps: Array<{ roleId: WorkerRoleId; title: string; prompt: string }> }> = {
   standard: {
-    title: 'Standard Implementation Pipeline',
-    description: 'Autonomous sequence: reconnaissance scout -> implementation coder -> code reviewer',
+    title: 'Standard Pipeline: Scout ➔ Coder ➔ Reviewer',
     steps: [
       { roleId: 'scout', title: '1. Reconnaissance & Scope', prompt: 'Explore the codebase, inspect relevant files, and locate all touchpoints for this change.' },
       { roleId: 'coder', title: '2. Code Implementation', prompt: 'Implement the changes according to findings, editing the necessary project files and ensuring consistency.' },
       { roleId: 'reviewer', title: '3. Adversarial Review', prompt: 'Review all git changes made, inspect diffs for edge cases, security regressions, or logic errors.' },
     ],
   },
-  deep: {
-    title: 'Full Engineering & Documentation',
-    description: 'Thorough workflow with planning, implementation, verification, and documentation',
+  audit: {
+    title: 'Audit & Scribe: Reviewer ➔ Scribe',
     steps: [
-      { roleId: 'planner', title: '1. Architecture & Plan', prompt: 'Synthesize project architecture and detail step-by-step implementation milestones.' },
-      { roleId: 'coder', title: '2. Implementation', prompt: 'Apply the architectural plan by modifying and implementing required files.' },
-      { roleId: 'reviewer', title: '3. Code Review & QA', prompt: 'Conduct thorough review against requirements, verifying syntax and edge cases.' },
-      { roleId: 'scribe', title: '4. Documentation & Summary', prompt: 'Summarize work completed, update relevant docs, and record change log.' },
+      { roleId: 'reviewer', title: '1. Code Review & QA', prompt: 'Review all recent git changes, check test suites and ensure stability.' },
+      { roleId: 'scribe', title: '2. Documentation & Change Log', prompt: 'Summarize work completed, update relevant docs, and record changelog notes.' },
     ],
   },
 }
@@ -53,81 +59,68 @@ const DEFAULT_TEMPLATES: Record<string, { title: string; description: string; st
 export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphCardProps) {
   const { snapshot: rosterSnapshot } = useWorkerRoster()
   const roles = rosterSnapshot?.roles ?? []
+  const catalog = rosterSnapshot?.catalog ?? []
 
-  const [plan, setPlan] = useState<MultiStepPlan | null>(() => {
-    try {
-      const saved = localStorage.getItem('foci_active_plan')
-      if (saved) return JSON.parse(saved) as MultiStepPlan
-    } catch {
-      // Ignore parse errors
-    }
-    return null
-  })
-
+  const [plan, setPlan] = useState<MultiStepPlan | null>(null)
+  const [loading, setLoading] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState('')
   const [draftSteps, setDraftSteps] = useState<Array<{ roleId: WorkerRoleId; title: string; prompt: string }>>([])
   const [isExecuting, setIsExecuting] = useState(false)
 
-  // Persist plan state to localStorage
-  useEffect(() => {
-    if (plan) {
-      localStorage.setItem('foci_active_plan', JSON.stringify(plan))
-    } else {
-      localStorage.removeItem('foci_active_plan')
-    }
-  }, [plan])
-
-  // Sync plan step statuses with live worker tasks
-  useEffect(() => {
-    if (!plan || plan.steps.length === 0) return
-
-    let changed = false
-    const nextSteps = plan.steps.map((step) => {
-      if (!step.taskId) return step
-      const liveTask = tasks.find((t) => t.id === step.taskId)
-      if (!liveTask) return step
-
-      let nextStatus: PlanStep['status'] = step.status
-      if (liveTask.status === 'running' || liveTask.status === 'starting' || liveTask.status === 'queued') {
-        nextStatus = 'running'
-      } else if (liveTask.status === 'completed') {
-        nextStatus = 'completed'
-      } else if (liveTask.status === 'failed' || liveTask.status === 'timed-out' || liveTask.status === 'cancelled') {
-        nextStatus = 'failed'
+  // Fetch plan from server
+  const fetchPlan = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/plan')
+      if (res.ok) {
+        const data = await res.json() as MultiStepPlan | null
+        setPlan(data)
       }
-
-      if (nextStatus !== step.status) {
-        changed = true
-        return { ...step, status: nextStatus }
-      }
-      return step
-    })
-
-    if (changed) {
-      const allCompleted = nextSteps.every((s) => s.status === 'completed')
-      const hasFailed = nextSteps.some((s) => s.status === 'failed')
-      const anyRunning = nextSteps.some((s) => s.status === 'running')
-
-      const nextStatus = allCompleted ? 'completed' : hasFailed ? 'failed' : anyRunning ? 'running' : plan.status
-      setPlan((prev) => prev ? { ...prev, steps: nextSteps, status: nextStatus, updatedAt: new Date().toISOString() } : null)
+    } catch {
+      // Ignore network errors on unmount
     }
-  }, [tasks, plan])
+  }, [])
+
+  useEffect(() => {
+    void fetchPlan()
+    const timer = setInterval(() => void fetchPlan(), 2500)
+    return () => clearInterval(timer)
+  }, [fetchPlan])
 
   // Step calculations
   const totalSteps = plan?.steps.length ?? 0
   const completedSteps = plan?.steps.filter((s) => s.status === 'completed').length ?? 0
   const progressPercent = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0
 
-  const getRoleMeta = (roleId: WorkerRoleId) => {
-    const matched = roles.find((r) => r.roleId === roleId)
+  const getRoleMeta = (roleId: string) => {
+    const matched = roles.find((r) => r.roleId === roleId || r.name.toLowerCase() === roleId.toLowerCase())
     if (matched) return matched
     return {
-      roleId,
+      roleId: roleId as WorkerRoleId,
       name: roleId.charAt(0).toUpperCase() + roleId.slice(1),
       icon: roleId === 'reviewer' || roleId === 'scribe' ? '⌥' : roleId === 'engineer' || roleId === 'jev' ? 'π' : '⚡',
-      providerId: roleId === 'reviewer' || roleId === 'scribe' ? 'codex-cli' : roleId === 'engineer' || roleId === 'jev' ? 'sub-pi' : 'antigravity-cli',
+      providerId: (roleId === 'reviewer' || roleId === 'scribe' ? 'codex-cli' : roleId === 'engineer' || roleId === 'jev' ? 'sub-pi' : 'antigravity-cli') as WorkerProviderId,
       model: '',
+      thinkingLevel: 'none' as const,
+      description: '',
+      mode: 'implement' as const,
+    }
+  }
+
+  // Handle user override on a specific step (role, provider, model)
+  const handleStepOverride = async (stepIndex: number, override: { roleId?: string; providerId?: string; model?: string }) => {
+    try {
+      const res = await apiFetch(`/api/plan/step/${stepIndex}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(override),
+      })
+      if (res.ok) {
+        const updated = await res.json() as MultiStepPlan
+        setPlan(updated)
+      }
+    } catch (err) {
+      console.error('Failed to override step:', err)
     }
   }
 
@@ -153,46 +146,48 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
     if (!draftTitle.trim() || draftSteps.length === 0) return
     setIsExecuting(true)
 
-    const newPlanId = `plan-${Date.now()}`
-    const initialSteps: PlanStep[] = draftSteps.map((s, idx) => ({
-      id: `${newPlanId}-s${idx + 1}`,
-      stepIndex: idx + 1,
-      roleId: s.roleId,
-      title: s.title || `Step ${idx + 1}`,
-      prompt: s.prompt || s.title,
-      status: idx === 0 ? 'running' : 'pending',
-    }))
-
-    const newPlan: MultiStepPlan = {
-      id: newPlanId,
-      title: draftTitle,
-      status: 'running',
-      steps: initialSteps,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }
-
-    setPlan(newPlan)
-    setIsEditing(false)
-
-    // Launch the first step
-    const firstStep = initialSteps[0]
     try {
-      await onStartTask({
-        role: firstStep.roleId,
-        prompt: `[Multi-Step Plan: ${draftTitle} - Step 1/${initialSteps.length}: ${firstStep.title}]\n\n${firstStep.prompt}`,
+      const res = await apiFetch('/api/plan', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: draftTitle,
+          steps: draftSteps,
+        }),
       })
+
+      if (res.ok) {
+        const createdPlan = await res.json() as MultiStepPlan
+        setPlan(createdPlan)
+        setIsEditing(false)
+
+        // Launch the first step into the worker queue
+        const firstStep = createdPlan.steps[0]
+        if (firstStep) {
+          await onStartTask({
+            role: firstStep.roleId,
+            providerId: firstStep.providerId,
+            prompt: `[Multi-Step Plan: ${createdPlan.title} - Step 1/${createdPlan.steps.length}: ${firstStep.title}]\n\n${firstStep.prompt}`,
+          })
+        }
+      }
     } finally {
       setIsExecuting(false)
     }
   }
 
-  const handleClearPlan = () => {
+  const handleClearPlan = async () => {
     if (plan && plan.status === 'running' && !window.confirm('A multi-step plan is currently in progress. Clear it?')) {
       return
     }
-    setPlan(null)
-    setIsEditing(false)
+    try {
+      setLoading(true)
+      await apiFetch('/api/plan', { method: 'DELETE' })
+      setPlan(null)
+      setIsEditing(false)
+    } finally {
+      setLoading(false)
+    }
   }
 
   // Standby State View (When no plan is active and not editing)
@@ -232,7 +227,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
               </span>
             </div>
             <p style={{ margin: '3px 0 0', fontSize: '11px', color: 'var(--muted)', lineHeight: '1.4' }}>
-              Only used for long multistep tasks. Single tasks run directly in the queue below.
+              Only used for long multistep tasks. Pi automatically populates this when planning, or launch a template below.
             </p>
           </div>
         </div>
@@ -512,6 +507,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
             </span>
             <button
               type="button"
+              disabled={loading}
               onClick={handleClearPlan}
               title="Clear current plan"
               style={{
@@ -559,7 +555,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
       }}>
         <div style={{
           display: 'flex',
-          alignItems: 'center',
+          alignItems: 'flex-start',
           gap: '8px',
           minWidth: 'max-content',
         }}>
@@ -567,7 +563,10 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
             const roleMeta = getRoleMeta(step.roleId)
             const isCompleted = step.status === 'completed'
             const isRunning = step.status === 'running'
-            const isFailed = step.status === 'failed'
+            const isFailed = step.status === 'failed' || step.status === 'rejected'
+
+            const currentProviderId: WorkerProviderId = (step.providerId as WorkerProviderId) || roleMeta.providerId
+            const availableModels = catalog.find((c) => c.providerId === currentProviderId)?.models ?? []
 
             const borderColor = isCompleted
               ? 'rgba(99, 230, 190, 0.5)'
@@ -584,22 +583,18 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                 : '#141a21'
 
             return (
-              <div key={step.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div key={step.stepIndex} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 {/* Step Node Card */}
                 <div
-                  onClick={() => {
-                    if (step.taskId) onSelectTaskId(step.taskId)
-                  }}
                   style={{
-                    width: '210px',
+                    width: '240px',
                     padding: '12px',
                     borderRadius: '8px',
                     background: bgGlow,
                     border: `1px solid ${borderColor}`,
-                    cursor: step.taskId ? 'pointer' : 'default',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '6px',
+                    gap: '8px',
                     boxShadow: isRunning ? '0 0 12px rgba(99, 230, 190, 0.2)' : 'none',
                     transition: 'all 0.2s ease',
                   }}
@@ -627,7 +622,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                       fontWeight: 'bold',
                       color: isCompleted ? 'var(--accent, #63e6be)' : isRunning ? 'var(--blue, #70a5fd)' : isFailed ? 'var(--warning, #ff6b6b)' : 'var(--muted)',
                     }}>
-                      {isCompleted ? '✓ Done' : isRunning ? '⚡ Running' : isFailed ? '⚠ Failed' : `Step ${step.stepIndex}`}
+                      {isCompleted ? '✓ Done' : isRunning ? '⚡ Running' : isFailed ? '⚠ Issue' : `Step ${step.stepIndex}`}
                     </span>
                   </div>
 
@@ -637,24 +632,141 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                     fontWeight: 500,
                     color: isCompleted ? 'var(--text)' : isRunning ? 'var(--text)' : 'var(--muted)',
                     lineHeight: '1.4',
-                    maxHeight: '32px',
+                    maxHeight: '34px',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                   }}>
                     {step.title}
                   </div>
 
-                  {/* Node footer / provider detail */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '2px' }}>
-                    <small style={{ fontSize: '9.5px', color: 'var(--muted)', fontFamily: 'monospace' }}>
-                      {roleMeta.providerId}
-                    </small>
-                    {step.taskId && (
-                      <span style={{ fontSize: '9px', color: 'var(--blue, #70a5fd)' }}>
-                        Inspect ↗
-                      </span>
+                  {/* Evaluation notes if available */}
+                  {step.evaluation && (
+                    <div style={{
+                      padding: '4px 6px',
+                      borderRadius: '4px',
+                      background: step.evaluation.verdict === 'approve' ? 'rgba(99, 230, 190, 0.08)' : 'rgba(255, 107, 107, 0.08)',
+                      border: `1px solid ${step.evaluation.verdict === 'approve' ? 'rgba(99, 230, 190, 0.2)' : 'rgba(255, 107, 107, 0.2)'}`,
+                      fontSize: '9.5px',
+                      color: step.evaluation.verdict === 'approve' ? 'var(--accent, #63e6be)' : 'var(--warning, #ff6b6b)',
+                      lineHeight: '1.3',
+                      maxHeight: '36px',
+                      overflow: 'hidden',
+                    }}>
+                      <strong>Pi Verdict: {step.evaluation.verdict}</strong> · {step.evaluation.notes}
+                    </div>
+                  )}
+
+                  {/* CLI and Model Picker Controls */}
+                  <div style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    paddingTop: '6px',
+                    borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                  }}>
+                    {/* Role Dropdown */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                      <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>Role:</span>
+                      <select
+                        value={step.roleId}
+                        onChange={(e) => void handleStepOverride(step.stepIndex, { roleId: e.target.value })}
+                        style={{
+                          fontSize: '10px',
+                          padding: '2px 6px',
+                          background: '#0d1318',
+                          color: 'var(--text)',
+                          border: '1px solid var(--line)',
+                          borderRadius: '4px',
+                          maxWidth: '170px',
+                        }}
+                      >
+                        <option value="scout">⚡ Scout (research)</option>
+                        <option value="planner">⚡ Planner (reasoning)</option>
+                        <option value="coder">⚡ Coder (implement)</option>
+                        <option value="reviewer">⌥ Reviewer (review)</option>
+                        <option value="scribe">⌥ Scribe (doc/qa)</option>
+                        <option value="engineer">π Engineer (implement)</option>
+                        <option value="jev">π Jev (decision engine)</option>
+                      </select>
+                    </div>
+
+                    {/* CLI Provider Dropdown */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                      <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>CLI:</span>
+                      <select
+                        value={currentProviderId}
+                        onChange={(e) => void handleStepOverride(step.stepIndex, { providerId: e.target.value, model: '' })}
+                        style={{
+                          fontSize: '10px',
+                          padding: '2px 6px',
+                          background: '#0d1318',
+                          color: 'var(--text)',
+                          border: '1px solid var(--line)',
+                          borderRadius: '4px',
+                          maxWidth: '170px',
+                        }}
+                      >
+                        <option value="antigravity-cli">⚡ antigravity-cli</option>
+                        <option value="codex-cli">⌥ codex-cli</option>
+                        <option value="sub-pi">π sub-pi</option>
+                      </select>
+                    </div>
+
+                    {/* Model Picker Dropdown (Populated from live scanned catalog) */}
+                    {availableModels.length > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                        <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>Model:</span>
+                        <select
+                          value={step.model || roleMeta.model || availableModels[0]?.id || ''}
+                          onChange={(e) => void handleStepOverride(step.stepIndex, { model: e.target.value })}
+                          style={{
+                            fontSize: '9.5px',
+                            padding: '2px 6px',
+                            background: '#0d1318',
+                            color: 'var(--text)',
+                            border: '1px solid var(--line)',
+                            borderRadius: '4px',
+                            maxWidth: '170px',
+                          }}
+                        >
+                          {availableModels.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name || m.id}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     )}
                   </div>
+
+                  {/* Live progress and Task Inspection Link */}
+                  {step.taskId && (() => {
+                    const liveTask = tasks.find((t) => t.id === step.taskId)
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', marginTop: '2px' }}>
+                        {liveTask?.progress ? (
+                          <span style={{ fontSize: '9px', color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {liveTask.progress}
+                          </span>
+                        ) : <span />}
+                        <button
+                          type="button"
+                          onClick={() => onSelectTaskId(step.taskId!)}
+                          style={{
+                            padding: '3px 0',
+                            background: 'transparent',
+                            border: 'none',
+                            color: 'var(--blue, #70a5fd)',
+                            fontSize: '9.5px',
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          View task in queue ↗
+                        </button>
+                      </div>
+                    )
+                  })()}
                 </div>
 
                 {/* Arrow Connector between nodes */}

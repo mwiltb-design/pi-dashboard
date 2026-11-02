@@ -154,20 +154,22 @@ export function FilesChatPanel({
       </header>
       {chat.connectionError && <div className="connection-banner">{chat.connectionError}</div>}
       <ChatTimeline items={chat.items} running={chat.running} />
-      <div className="files-chat-context" aria-label="File context">
-        {context && includeContext ? (
-          <div className="files-chat-context__chip">
-            <span title={context.path}><b>File context</b> {context.path}</span>
-            <button type="button" aria-label={`Remove file context ${context.path}`} onClick={() => setIncludeContext(false)}>×</button>
-            {(context.cursor || context.selection) && <small>
-              {[
-                context.selection ? `Lines ${context.selection.fromLine}-${context.selection.toLine}${context.selection.truncated ? ' · selection truncated to 12,000 characters' : ''}` : '',
-                context.cursor ? `Cursor ${context.cursor.line}:${context.cursor.column}` : '',
-              ].filter(Boolean).join(' · ')}
-            </small>}
-          </div>
-        ) : <span>{context ? 'File context removed for this draft' : 'No file context'}</span>}
-      </div>
+      {context && (
+        <div className="files-chat-context" aria-label="File context">
+          {includeContext ? (
+            <div className="files-chat-context__chip">
+              <span title={context.path}><b>File context</b> {context.path}</span>
+              <button type="button" aria-label={`Remove file context ${context.path}`} onClick={() => setIncludeContext(false)}>×</button>
+              {(context.cursor || context.selection) && <small>
+                {[
+                  context.selection ? `Lines ${context.selection.fromLine}-${context.selection.toLine}${context.selection.truncated ? ' · selection truncated to 12,000 characters' : ''}` : '',
+                  context.cursor ? `Cursor ${context.cursor.line}:${context.cursor.column}` : '',
+                ].filter(Boolean).join(' · ')}
+              </small>}
+            </div>
+          ) : <span>File context removed for this draft</span>}
+        </div>
+      )}
       <ChatComposer id="files-chat-message" draft={draft} onDraftChange={setDraft} onSend={send} onStop={chat.abort} connection={chat.connection} busy={busy} running={chat.running} compact />
     </section>
   )

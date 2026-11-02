@@ -71,6 +71,8 @@ function DashboardApp({ config }: { config: DashboardConfig }) {
   const [filesChatOpen, setFilesChatOpen] = useState(false)
   const [filesChatPosition, setFilesChatPosition] = useState<FilesChatPosition | null>(null)
   const [fileChatContext, setFileChatContext] = useState<FileChatContext>()
+  const [workersChatOpen, setWorkersChatOpen] = useState(false)
+  const [workersChatPosition, setWorkersChatPosition] = useState<FilesChatPosition | null>(null)
   const chat = usePiChat()
   const pluginRegistry = usePlugins(config.features.includes('plugins'))
   const activePlugin = pluginRegistry.plugins.find((plugin) => plugin.id === pluginId && plugin.enabled)
@@ -222,7 +224,14 @@ function DashboardApp({ config }: { config: DashboardConfig }) {
                     : view === 'previewer'
                       ? <PreviewerView />
                     : view === 'workers'
-                      ? <WorkersView onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }} />
+                      ? <WorkersView
+                          chat={chat}
+                          chatOpen={workersChatOpen}
+                          onChatOpenChange={setWorkersChatOpen}
+                          chatPosition={workersChatPosition}
+                          onChatPositionChange={setWorkersChatPosition}
+                          onOpenSession={(sessionId) => { if (chat.switchSession(sessionId)) navigate('chat') }}
+                        />
                     : ActiveView && <ActiveView />}
           {!activePlugin && !pluginsPage && view === 'terminal' && <TerminalCommandGuide />}
         </div>

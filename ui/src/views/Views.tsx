@@ -108,8 +108,31 @@ export function SkillsView({ revision, plugins, onCreateWithPi }: {
   return <SkillsToolsView revision={revision} plugins={plugins} onCreateWithPi={onCreateWithPi} />
 }
 
-export function WorkersView({ onOpenSession }: { onOpenSession: (sessionId: string) => void }) {
-  return <WorkersBrowser onOpenSession={sessionId => onOpenSession(sessionId)} />
+export function WorkersView({
+  onOpenSession,
+  chat,
+  chatOpen,
+  onChatOpenChange,
+  chatPosition,
+  onChatPositionChange,
+}: {
+  onOpenSession: (sessionId: string) => void
+  chat?: PiChatController
+  chatOpen?: boolean
+  onChatOpenChange?: (open: boolean) => void
+  chatPosition?: FilesChatPosition | null
+  onChatPositionChange?: (position: FilesChatPosition | null) => void
+}) {
+  return (
+    <WorkersBrowser
+      onOpenSession={onOpenSession}
+      chat={chat}
+      chatOpen={chatOpen}
+      onChatOpenChange={onChatOpenChange}
+      chatPosition={chatPosition}
+      onChatPositionChange={onChatPositionChange}
+    />
+  )
 }
 
 export function PreviewerView() {

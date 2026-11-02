@@ -35,4 +35,5 @@ export type ServerMessage =
   | { type: 'event'; event: RpcEvent }
   | { type: 'command_result'; command: string; success: boolean; data?: unknown }
   | { type: 'worker_roster_changed'; roster: unknown }
+  | { type: 'worker_plan_changed'; plan: unknown }
   | { type: 'error'; message: string }

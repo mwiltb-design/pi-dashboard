@@ -373,45 +373,37 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   })
 
   pi.registerTool({
-    name: 'dashboard_plan_execution_goal',
-    label: 'Plan Execution Goal',
-    description: 'Create an autonomous execution goal with a phased task plan. Tracks sequential execution, worker delegation, and Pi review decisions in the Foci Dashboard Execution tab.',
-    promptSnippet: 'Create a structured execution goal with tasks for autonomous worker execution and Pi review',
+    name: 'dashboard_publish_plan',
+    label: 'Publish Multi-Step Plan',
+    description: 'Publish a multi-step execution plan for a complex objective. Displays live in the Workers tab plan graph with a task completion bar. Assign roles (e.g. "scout", "coder", "reviewer", "scribe", "engineer", "jev") based on WORKERS.md rules.',
+    promptSnippet: 'Publish a multi-step plan to the Workers tab graph before executing sequential worker tasks',
     promptGuidelines: [
-      'Break high-level goals into 3-7 clear, sequential tasks.',
-      'For each task, assign an appropriate provider or role name (e.g. planner, coder, engineer, reviewer, scout, jev, or antigravity-cli, codex-cli, sub-pi, claude-cli).',
-      'For fast automated gatekeeping, routing, or verification triage, assign Jev (sub-pi with openrouter/typesafe/jev-1.13) in review mode with concrete Choice or Yes/No questions.',
-      'Specify concrete expectedDeliverable criteria so you can rigorously evaluate worker output before accepting.',
+      'For complex multi-step objectives, call dashboard_publish_plan first so the plan outline and progress bar appear in the Workers tab.',
+      'Assign roles according to WORKERS.md (e.g. scout for reconnaissance, coder for implementation, reviewer for diff QA, scribe for documentation).',
+      'Users can configure or override the CLI/model for any step directly from the plan graph.',
+      'Execute each step sequentially with dashboard_delegate_worker, then evaluate the output with dashboard_evaluate_plan_step.',
     ],
     parameters: Type.Object({
-      title: Type.String({ minLength: 1, maxLength: 200, description: 'Title of the execution goal' }),
-      description: Type.Optional(Type.String({ maxLength: 2000, description: 'Context and success criteria for the goal' })),
-      tasks: Type.Array(Type.Object({
-        title: Type.String({ minLength: 1, description: 'Short task title' }),
-        description: Type.String({ description: 'Detailed instruction for the worker' }),
-        expectedDeliverable: Type.String({ description: 'What evidence or file output Pi must verify before accepting' }),
-        assignedProviderId: Type.Optional(Type.String({ description: 'Assigned provider or role name (e.g. "jev", "planner", "coder", "engineer", "scout", "reviewer", "sub-pi", "antigravity-cli", "codex-cli", "claude-cli")' })),
-        mode: Type.Optional(Type.Union([
-          Type.Literal('research'),
-          Type.Literal('review'),
-          Type.Literal('implement'),
-        ])),
-      }), { minItems: 1, maxItems: 20, description: 'Sequential tasks for this goal' }),
+      title: Type.String({ minLength: 1, maxLength: 200, description: 'Title of the overall multi-step plan' }),
+      steps: Type.Array(Type.Object({
+        title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
+        prompt: Type.String({ description: 'Detailed instruction for the worker' }),
+        roleId: Type.Optional(Type.String({ description: 'Worker role from roster: "scout", "planner", "coder", "reviewer", "scribe", "engineer", "jev"' })),
+      }), { minItems: 1, maxItems: 20, description: 'Sequential steps for this plan' }),
     }),
     async execute(toolCallId, parameters) {
       try {
-        const goal = await request('POST', '/internal/execution/plan', {
+        const plan = await request('POST', '/internal/plan', {
           title: parameters.title,
-          description: parameters.description ?? '',
-          tasks: parameters.tasks,
+          steps: parameters.steps,
         })
         return {
-          content: [{ type: 'text', text: JSON.stringify(goal, null, 2) }],
-          details: goal,
+          content: [{ type: 'text', text: JSON.stringify(plan, null, 2) }],
+          details: plan,
           isError: false,
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to create execution goal'
+        const message = error instanceof Error ? error.message : 'Failed to publish multi-step plan'
         return {
           content: [{ type: 'text', text: message }],
           details: { error: message },
@@ -422,26 +414,24 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   })
 
   pi.registerTool({
-    name: 'dashboard_get_execution_state',
-    label: 'Get Execution State',
-    description: 'Retrieve the active execution goals, task statuses, current pending task, and decision history from the Foci Dashboard execution loop.',
-    promptSnippet: 'Inspect current goals and progress in the autonomous execution loop',
+    name: 'dashboard_get_plan',
+    label: 'Get Multi-Step Plan',
+    description: 'Retrieve the active multi-step plan, current step progress, and any user CLI/model overrides made from the Workers tab graph.',
+    promptSnippet: 'Inspect active multi-step plan and step configuration before delegating',
     promptGuidelines: [
-      'Call this to inspect which tasks are pending, in-progress, or awaiting Pi evaluation.',
+      'Call this to check step statuses, user overrides (such as user-selected CLI or model for upcoming steps), or evaluation history.',
     ],
-    parameters: Type.Object({
-      goalId: Type.Optional(Type.String({ description: 'Optional ID of a specific goal to inspect' })),
-    }),
+    parameters: Type.Object({}),
     async execute() {
       try {
-        const state = await request('GET', '/internal/execution/state')
+        const plan = await request('GET', '/internal/plan')
         return {
-          content: [{ type: 'text', text: JSON.stringify(state, null, 2) }],
-          details: state,
+          content: [{ type: 'text', text: JSON.stringify(plan, null, 2) }],
+          details: plan,
           isError: false,
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to retrieve execution state'
+        const message = error instanceof Error ? error.message : 'Failed to retrieve plan'
         return {
           content: [{ type: 'text', text: message }],
           details: { error: message },
@@ -452,42 +442,48 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   })
 
   pi.registerTool({
-    name: 'dashboard_record_task_decision',
-    label: 'Record Task Decision',
-    description: 'Record Pi\'s evaluation of a completed worker task: accept to advance to the next task, reject to retry with feedback, or revise to update the plan.',
-    promptSnippet: 'Record an accept, reject, or revise decision on worker deliverable evidence',
+    name: 'dashboard_evaluate_plan_step',
+    label: 'Evaluate Plan Step',
+    description: 'Record Pi\'s evaluation of a completed worker step. Approve to mark complete and proceed to the next step, reject to rerun with feedback, or modify to update remaining steps.',
+    promptSnippet: 'Evaluate a completed step against the plan: approve, reject, or modify',
     promptGuidelines: [
-      'Inspect worker results, git diff, or test outputs before recording a verdict.',
-      'If accepting, the execution engine automatically advances the next eligible task to in-progress.',
-      'If rejecting, specify the reason and clear nextAction instructions for the retry.',
+      'Inspect worker stdout, changed files, and validation results before recording a verdict.',
+      'If approving: marks step as completed so the next step can proceed.',
+      'If rejecting: explains what failed and provides clear corrective guidance.',
+      'If modifying: provide amendedSteps if the remaining plan should be updated based on new findings.',
     ],
     parameters: Type.Object({
-      goalId: Type.String({ minLength: 1, description: 'ID of the goal' }),
-      taskId: Type.String({ minLength: 1, description: 'ID of the task evaluated' }),
+      stepIndex: Type.Number({ minimum: 1, description: '1-based index of the step being evaluated' }),
       verdict: Type.Union([
-        Type.Literal('accept'),
+        Type.Literal('approve'),
         Type.Literal('reject'),
-        Type.Literal('revise'),
+        Type.Literal('modify'),
       ], { description: 'Evaluation decision' }),
-      reason: Type.String({ minLength: 1, maxLength: 4000, description: 'Pi\'s review findings and reasoning' }),
-      nextAction: Type.Optional(Type.String({ maxLength: 2000, description: 'Next step or guidance for the worker if rejected/revised' })),
+      notes: Type.String({ minLength: 1, maxLength: 4000, description: 'Pi\'s review findings, QA notes, or corrective instructions' }),
+      taskId: Type.Optional(Type.String({ description: 'The worker taskId that completed this step' })),
     }),
     async execute(toolCallId, parameters) {
       try {
-        const updatedGoal = await request('POST', '/internal/execution/decision', {
-          goalId: parameters.goalId,
-          taskId: parameters.taskId,
-          verdict: parameters.verdict,
-          reason: parameters.reason,
-          nextAction: parameters.nextAction ?? '',
+        const status = parameters.verdict === 'approve' ? 'completed' : parameters.verdict === 'reject' ? 'failed' : 'pending'
+        const updatedPlan = await request('POST', '/internal/plan/step', {
+          stepIndex: parameters.stepIndex,
+          update: {
+            status,
+            taskId: parameters.taskId,
+            evaluation: {
+              verdict: parameters.verdict,
+              notes: parameters.notes,
+            },
+            finishedAt: new Date().toISOString(),
+          },
         })
         return {
-          content: [{ type: 'text', text: JSON.stringify(updatedGoal, null, 2) }],
-          details: updatedGoal,
+          content: [{ type: 'text', text: JSON.stringify(updatedPlan, null, 2) }],
+          details: updatedPlan,
           isError: false,
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to record task decision'
+        const message = error instanceof Error ? error.message : 'Failed to evaluate plan step'
         return {
           content: [{ type: 'text', text: message }],
           details: { error: message },
@@ -498,30 +494,31 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   })
 
   pi.registerTool({
-    name: 'dashboard_evaluate_goal',
-    label: 'Evaluate Goal Completion',
-    description: 'Provide final evaluation and complete an execution goal once all constituent tasks have finished.',
-    promptSnippet: 'Complete an execution goal with an overall retrospective evaluation',
-    promptGuidelines: [
-      'Call this once all tasks are accepted to record an overall evaluation and mark the goal completed.',
-    ],
+    name: 'dashboard_amend_plan',
+    label: 'Amend Remaining Plan Steps',
+    description: 'Update or replace the remaining steps of an active multi-step plan when execution discoveries require altering the plan.',
+    promptSnippet: 'Amend remaining steps of the multi-step plan based on execution discoveries',
     parameters: Type.Object({
-      goalId: Type.String({ minLength: 1, description: 'ID of the goal' }),
-      overallEvaluation: Type.String({ minLength: 1, maxLength: 5000, description: 'Final summary, deliverable quality, and verification synthesis' }),
+      fromStepIndex: Type.Number({ minimum: 1, description: 'Step index from which remaining steps should be replaced' }),
+      steps: Type.Array(Type.Object({
+        title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
+        prompt: Type.String({ description: 'Detailed instruction for the worker' }),
+        roleId: Type.Optional(Type.String({ description: 'Worker role from roster: "scout", "planner", "coder", "reviewer", "scribe", "engineer", "jev"' })),
+      }), { minItems: 1, maxItems: 20 }),
     }),
     async execute(toolCallId, parameters) {
       try {
-        const completedGoal = await request('POST', '/internal/execution/evaluate', {
-          goalId: parameters.goalId,
-          overallEvaluation: parameters.overallEvaluation,
+        const plan = await request('POST', '/internal/plan/amend', {
+          fromStepIndex: parameters.fromStepIndex,
+          steps: parameters.steps,
         })
         return {
-          content: [{ type: 'text', text: JSON.stringify(completedGoal, null, 2) }],
-          details: completedGoal,
+          content: [{ type: 'text', text: JSON.stringify(plan, null, 2) }],
+          details: plan,
           isError: false,
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to evaluate goal'
+        const message = error instanceof Error ? error.message : 'Failed to amend plan'
         return {
           content: [{ type: 'text', text: message }],
           details: { error: message },

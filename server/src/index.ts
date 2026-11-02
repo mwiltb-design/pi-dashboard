@@ -40,6 +40,7 @@ import { ProjectService } from './project-service.js'
 import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
 import { WorkerRosterService, DEFAULT_ROLES } from './worker-roster-service.js'
+import { WorkerPlanService } from './worker-plan-service.js'
 import { discoverAgyModels, discoverCodexModels } from './worker-model-discovery.js'
 import type { ModelDescriptor, WorkerProviderId } from './worker-roster-types.js'
 import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
@@ -189,12 +190,15 @@ function workerSupervisorConfig(): WorkerSupervisorConfig {
 let workers = new WorkerSupervisorClient(workerSupervisorConfig())
 let workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
 workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
+let workerPlan = new WorkerPlanService(join(projectDataDir, 'worker-plan.json'))
+workerPlan.on('changed', (plan) => broadcast({ type: 'worker_plan_changed', plan }))
 
 await Promise.all([
   activity.initialize(),
   sessionArchive.initialize(),
   system.initialize(),
   workerRoster.initialize(),
+  workerPlan.initialize(),
   ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
   ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
 ])
@@ -337,6 +341,8 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   workers = new WorkerSupervisorClient(workerSupervisorConfig())
   workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
   workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
+  workerPlan = new WorkerPlanService(join(projectDataDir, 'worker-plan.json'))
+  workerPlan.on('changed', (plan) => broadcast({ type: 'worker_plan_changed', plan }))
 
   rpcArgs = ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard', '--extension', runtimeInfoExtension, '--extension', curatedMemoryExtension, '--extension', memoryCheckpointExtension, '--extension', pluginToolsExtension, ...(enabledFeatures.has('workers') ? ['--extension', workersExtension] : []), '--session-dir', currentRpcSessionDir]
   rpc = registerRpcListeners(new PiRpcProcess({
@@ -356,6 +362,7 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
     sessionArchive.initialize(),
     system.initialize(),
     workerRoster.initialize(),
+    workerPlan.initialize(),
     ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
     ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
   ])
@@ -736,6 +743,46 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     return
   }
 
+
+  if (url.pathname.startsWith('/internal/plan')) {
+    const supplied = request.headers['x-pi-dashboard-worker-token']
+    const suppliedBuffer = Buffer.from(typeof supplied === 'string' ? supplied : '')
+    const expectedBuffer = Buffer.from(workerInternalToken)
+    if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+      json(response, 404, { error: 'Not found' })
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/internal/plan') {
+      json(response, 200, workerPlan.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/plan') {
+      const body = await readJsonBody(request)
+      const steps = Array.isArray(body.steps) ? body.steps : []
+      const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
+      const plan = await workerPlan.publishPlan(title, steps)
+      record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Pi published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
+      json(response, 200, plan)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/plan/step') {
+      const body = await readJsonBody(request)
+      const stepIndex = Number(body.stepIndex)
+      const plan = await workerPlan.updateStep(stepIndex, body.update || {})
+      json(response, 200, plan)
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/internal/plan/amend') {
+      const body = await readJsonBody(request)
+      const fromStepIndex = Number(body.fromStepIndex)
+      const steps = Array.isArray(body.steps) ? body.steps : []
+      const plan = await workerPlan.amendRemainingSteps(fromStepIndex, steps)
+      json(response, 200, plan)
+      return
+    }
+    json(response, 404, { error: 'Not found' })
+    return
+  }
 
   if (url.pathname.startsWith('/internal/worker-roster')) {
     const supplied = request.headers['x-pi-dashboard-worker-token']
@@ -1432,6 +1479,37 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     return
   }
 
+
+  if (url.pathname.startsWith('/api/plan')) {
+    if (request.method === 'GET' && url.pathname === '/api/plan') {
+      json(response, 200, workerPlan.snapshot())
+      return
+    }
+    if (request.method === 'POST' && url.pathname === '/api/plan') {
+      const body = await readJsonBody(request)
+      const steps = Array.isArray(body.steps) ? body.steps : []
+      const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
+      const plan = await workerPlan.publishPlan(title, steps)
+      record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
+      json(response, 200, plan)
+      return
+    }
+    const stepOverrideMatch = url.pathname.match(/^\/api\/plan\/step\/(\d+)$/)
+    if (request.method === 'PATCH' && stepOverrideMatch) {
+      const stepIndex = Number(stepOverrideMatch[1])
+      const body = await readJsonBody(request)
+      const plan = await workerPlan.overrideStep(stepIndex, body)
+      record({ category: 'system', type: 'worker_plan_step_overridden', severity: 'info', summary: `Configured step ${stepIndex} in plan`, sessionId: currentSessionId })
+      json(response, 200, plan)
+      return
+    }
+    if (request.method === 'DELETE' && url.pathname === '/api/plan') {
+      await workerPlan.clearPlan()
+      record({ category: 'system', type: 'worker_plan_cleared', severity: 'info', summary: 'Cleared active multi-step plan', sessionId: currentSessionId })
+      json(response, 200, { success: true })
+      return
+    }
+  }
 
   if (url.pathname.startsWith('/api/worker-roster')) {
     if (request.method === 'GET' && url.pathname === '/api/worker-roster') {

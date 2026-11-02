@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import { Chip, Panel } from './Panel'
 import { useWorkers, type WorkerChangeSet, type WorkerProvider, type WorkerRuleFile, type WorkerStatus, type WorkerTask } from '../hooks/useWorkers'
 import { WorkerConsole, type WorkerConsoleMode } from './WorkerConsole'
 import { PlanGraphCard } from './PlanGraphCard'
+import { FilesChatPanel, type FilesChatPosition } from './FilesChatPanel'
+import type { PiChatController } from '../hooks/usePiChat'
 
 function statusTone(status: WorkerStatus | 'ready' | 'disabled' | 'unavailable' | 'planned') {
   if (status === 'completed' || status === 'ready') return 'accent' as const
@@ -24,8 +26,23 @@ function duration(milliseconds?: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: string) => void }) {
+export function WorkersBrowser({
+  onOpenSession,
+  chat,
+  chatOpen,
+  onChatOpenChange,
+  chatPosition,
+  onChatPositionChange,
+}: {
+  onOpenSession: (sessionId: string) => void
+  chat?: PiChatController
+  chatOpen?: boolean
+  onChatOpenChange?: (open: boolean) => void
+  chatPosition?: FilesChatPosition | null
+  onChatPositionChange?: (position: FilesChatPosition | null) => void
+}) {
   const workers = useWorkers()
+  const scopeRef = useRef<HTMLDivElement>(null)
 
   const [activeTab, setActiveTab] = useState<'tasks' | 'rules'>('tasks')
   const [continuePrompt, setContinuePrompt] = useState('')
@@ -193,7 +210,7 @@ export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: s
       }
       fullWidth
     >
-      <div className="workers-layout">
+      <div className="workers-layout" ref={scopeRef} style={{ position: 'relative' }}>
         {/* Top: Provider Readiness Grid */}
         <section className="workers-providers" aria-label="Worker providers">
           <header>
@@ -684,6 +701,16 @@ export function WorkersBrowser({ onOpenSession }: { onOpenSession: (sessionId: s
               />
             </section>
           </section>
+        )}
+        {chat && (
+          <FilesChatPanel
+            chat={chat}
+            open={chatOpen ?? false}
+            onOpenChange={onChatOpenChange ?? (() => {})}
+            position={chatPosition ?? null}
+            onPositionChange={onChatPositionChange ?? (() => {})}
+            scopeRef={scopeRef}
+          />
         )}
       </div>
     </Panel>

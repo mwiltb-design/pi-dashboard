@@ -92,6 +92,16 @@ disabled_providers:
   - claude-cli: "Never used"
 \`\`\`
 
+## Multi-Step Plan Lifecycle & Verification Loop
+When given a complex or multi-step objective:
+1. **Publish the Plan**: Call \`dashboard_publish_plan\` with a concise title and the sequence of steps. Assign roles (e.g. \`scout\`, \`coder\`, \`reviewer\`, \`scribe\`, \`engineer\`, \`jev\`) according to the routing rules. The plan and completion bar will appear live in the Workers tab.
+2. **Check for User Overrides**: Before delegating each step, call \`dashboard_get_plan\` to check if the user configured a custom CLI or model override on that step via the Workers tab graph.
+3. **Execute Sequentially**: Delegate each step with \`dashboard_delegate_worker\`.
+4. **Evaluate the Outcome**: Read the worker result, touched files, and test outputs, then call \`dashboard_evaluate_plan_step\`:
+   - \`approve\`: Step succeeded and matches the plan -> advance to the next step.
+   - \`reject\`: Step failed or introduced errors -> rerun with corrective feedback.
+   - \`modify\`: New discoveries require changing remaining steps -> call \`dashboard_amend_plan\` to update the remaining roadmap.
+
 ## Role Definitions & Routing Guidelines
 
 ### 1. Sub PI: Planning & Small-to-Medium Workhorses
