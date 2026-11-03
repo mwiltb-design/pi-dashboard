@@ -153,12 +153,33 @@ export class FileService {
     }
     const sample = buffer.subarray(0, Math.min(bytesRead, MAX_PREVIEW_BYTES))
     const binary = isBinary(sample)
+    const ext = extname(safePath).toLowerCase()
+    const imageMimes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.svg': 'image/svg+xml',
+      '.bmp': 'image/bmp',
+      '.ico': 'image/x-icon',
+      '.avif': 'image/avif',
+    }
+    const isImg = imageMimes[ext] !== undefined
+    let content: string | null = null
+    if (isImg && info.size <= 15 * 1024 * 1024) {
+      const fullBuffer = await readFile(absolute)
+      content = `data:${imageMimes[ext]};base64,${fullBuffer.toString('base64')}`
+    } else if (!binary) {
+      content = sample.toString('utf8')
+    }
+
     return {
       path: safePath,
       name: basename(safePath),
       size: info.size,
       modifiedAt: info.mtime.toISOString(),
-      content: binary ? null : sample.toString('utf8'),
+      content,
       binary,
       truncated: info.size > MAX_PREVIEW_BYTES,
       language: languageFor(safePath),

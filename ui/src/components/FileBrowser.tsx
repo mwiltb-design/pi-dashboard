@@ -348,6 +348,7 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                         path={files.selectedPath}
                         name={files.selectedPath.split('/').at(-1) || 'image'}
                         size={files.preview?.size}
+                        previewContent={files.preview?.content}
                         onSendToChat={(imgPath) => {
                           onChatContextChange({ path: imgPath })
                         }}

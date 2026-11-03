@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
+import { apiFetch } from '../api'
 
 interface ImageViewerProps {
   path: string
   name: string
   size?: number
+  previewContent?: string | null
   onSendToChat?: (path: string) => void
 }
 
@@ -14,27 +16,65 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function ImageViewer({ path, name, size, onSendToChat }: ImageViewerProps) {
+export function ImageViewer({ path, name, size, previewContent, onSendToChat }: ImageViewerProps) {
   const [zoom, setZoom] = useState(1)
   const [fitMode, setFitMode] = useState<'fit' | 'actual' | 'custom'>('fit')
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
+  const [imageSrc, setImageSrc] = useState<string | null>(null)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
 
-  const imageUrl = `/api/files/raw?path=${encodeURIComponent(path)}`
+  const directRawUrl = `/api/files/raw?path=${encodeURIComponent(path)}`
 
-  // Reset zoom and fit on path change
+  // Reset zoom and fit on path change, load data URL or authenticated blob
   useEffect(() => {
+    let active = true
+    let blobUrlToRevoke: string | null = null
+
     setZoom(1)
     setFitMode('fit')
     setDimensions(null)
-    setLoading(true)
     setError(false)
-  }, [path])
+
+    // Primary path: if server returned base64 data URL in previewContent, use it directly (zero extra network call & auth-safe)
+    if (previewContent && previewContent.startsWith('data:image/')) {
+      setImageSrc(previewContent)
+      setLoading(false)
+      return () => {}
+    }
+
+    // Fallback: fetch via apiFetch to include session credentials and create a blob URL
+    setLoading(true)
+    apiFetch(directRawUrl)
+      .then(async (res) => {
+        if (!active) return
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const blob = await res.blob()
+        if (!active) return
+        const url = URL.createObjectURL(blob)
+        blobUrlToRevoke = url
+        setImageSrc(url)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!active) return
+        if (!previewContent) {
+          setError(true)
+        }
+        setLoading(false)
+      })
+
+    return () => {
+      active = false
+      if (blobUrlToRevoke) {
+        URL.revokeObjectURL(blobUrlToRevoke)
+      }
+    }
+  }, [path, previewContent, directRawUrl])
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget
@@ -75,19 +115,21 @@ export function ImageViewer({ path, name, size, onSendToChat }: ImageViewerProps
 
   const handleDownload = () => {
     const a = document.createElement('a')
-    a.href = imageUrl
+    a.href = imageSrc || directRawUrl
     a.download = name || 'image'
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
   }
 
+  const effectiveUrl = imageSrc || directRawUrl
+
   return (
     <div style={{
       display: 'flex',
       flexDirection: 'column',
       height: '100%',
-      minHeight: '520px',
+      minHeight: '650px',
       background: '#0a0f14',
       borderRadius: '8px',
       border: '1px solid var(--border)',
@@ -186,7 +228,7 @@ export function ImageViewer({ path, name, size, onSendToChat }: ImageViewerProps
             ⤓ Save
           </button>
           <a
-            href={imageUrl}
+            href={effectiveUrl}
             target="_blank"
             rel="noreferrer"
             className="button button--quiet"
@@ -238,24 +280,26 @@ export function ImageViewer({ path, name, size, onSendToChat }: ImageViewerProps
           </div>
         )}
 
-        <img
-          ref={imageRef}
-          src={imageUrl}
-          alt={name}
-          onLoad={handleImageLoad}
-          onError={handleImageError}
-          style={{
-            display: loading || error ? 'none' : 'block',
-            maxWidth: fitMode === 'fit' ? '100%' : 'none',
-            maxHeight: fitMode === 'fit' ? '100%' : 'none',
-            width: fitMode === 'custom' || fitMode === 'actual' ? `${(dimensions?.width ?? 100) * zoom}px` : 'auto',
-            height: fitMode === 'custom' || fitMode === 'actual' ? `${(dimensions?.height ?? 100) * zoom}px` : 'auto',
-            objectFit: 'contain',
-            borderRadius: '4px',
-            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
-            transition: fitMode === 'fit' ? 'none' : 'width 0.15s ease, height 0.15s ease',
-          }}
-        />
+        {effectiveUrl && (
+          <img
+            ref={imageRef}
+            src={effectiveUrl}
+            alt={name}
+            onLoad={handleImageLoad}
+            onError={handleImageError}
+            style={{
+              display: loading || error ? 'none' : 'block',
+              maxWidth: fitMode === 'fit' ? '100%' : 'none',
+              maxHeight: fitMode === 'fit' ? '100%' : 'none',
+              width: fitMode === 'custom' || fitMode === 'actual' ? `${(dimensions?.width ?? 100) * zoom}px` : 'auto',
+              height: fitMode === 'custom' || fitMode === 'actual' ? `${(dimensions?.height ?? 100) * zoom}px` : 'auto',
+              objectFit: 'contain',
+              borderRadius: '4px',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
+              transition: fitMode === 'fit' ? 'none' : 'width 0.15s ease, height 0.15s ease',
+            }}
+          />
+        )}
       </div>
     </div>
   )

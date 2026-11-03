@@ -43,8 +43,8 @@ export function SourceEditor({ content, language, editable, onChange, onSelectio
       className="source-editor"
       value={content}
       height="100%"
-      minHeight="520px"
-      maxHeight="650px"
+      minHeight="650px"
+      maxHeight="850px"
       theme="dark"
       extensions={languageExtensions(language)}
       editable={editable}
