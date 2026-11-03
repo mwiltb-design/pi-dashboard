@@ -269,6 +269,30 @@ export class FileService {
     return content
   }
 
+  async raw(path: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const safePath = this.validateRelative(path)
+    const ext = extname(safePath).toLowerCase()
+    const mimeTypes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.svg': 'image/svg+xml',
+      '.bmp': 'image/bmp',
+      '.ico': 'image/x-icon',
+      '.avif': 'image/avif',
+      '.pdf': 'application/pdf',
+    }
+    const mimeType = mimeTypes[ext] ?? 'application/octet-stream'
+    const absolute = await this.existingPath(safePath)
+    const info = await stat(absolute)
+    if (!info.isFile()) throw new FileAccessError('Path is not a file')
+    if (info.size > 50 * 1024 * 1024) throw new FileAccessError('File preview limited to 50 MB', 413)
+    const buffer = await readFile(absolute)
+    return { buffer, mimeType }
+  }
+
   async listHtmlFiles(): Promise<string[]> {
     const results: string[] = []
     const queue = [this.root]

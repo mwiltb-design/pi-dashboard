@@ -1791,6 +1791,18 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     response.end(content)
     return
   }
+  if (url.pathname === '/api/files/raw' || url.pathname === '/api/files/image') {
+    const { buffer, mimeType } = await files.raw(url.searchParams.get('path') ?? '')
+    response.writeHead(200, {
+      'content-type': mimeType,
+      'content-length': buffer.length,
+      'content-disposition': 'inline',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    })
+    response.end(buffer)
+    return
+  }
   if (url.pathname === '/api/files/content') {
     json(response, 200, await files.preview(url.searchParams.get('path') ?? ''))
     return
