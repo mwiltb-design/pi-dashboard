@@ -129,7 +129,7 @@ export function ImageViewer({ path, name, size, previewContent, onSendToChat }: 
       display: 'flex',
       flexDirection: 'column',
       height: '100%',
-      minHeight: '650px',
+      minHeight: '850px',
       background: '#0a0f14',
       borderRadius: '8px',
       border: '1px solid var(--border)',
