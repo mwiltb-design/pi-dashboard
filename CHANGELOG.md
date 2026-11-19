@@ -4,6 +4,15 @@ This file records user-facing Foci Dashboard upgrades. Versions follow [Semantic
 
 ## [Unreleased]
 
+### Added
+- **Built-in Image Viewer**: Rich image viewing with zoom (+ / − / 100% / Fit), copy path, download, and "Send to Chat". Fully supported on mobile devices over Tailscale with fast base64 preview data and authenticated session fallback.
+- **Mobile Camera & File Uploader**: Instant camera capture (`📷 Snap photo`) and device file picker (`⇧ Upload files`) in the Files toolbar.
+- **Interactive Plan Graph & Task Management**: Visual multitask plan outline with task completion progress bar, detailed prompt inspector for each step before and after execution, and dynamic per-task CLI/model dropdown picker.
+- **Continuous Floating Chat Pipeline**: Draggable floating chat panel added to both the Files and Workers tabs to maintain a continuous, unified conversation with Pi without switching back and forth.
+- **960px Workspace Expansion**: Expanded file tree and preview pane to 960px minimum height for larger file lists, code editing, diffing, and Markdown reading.
+- **SubPi Session Isolation**: Dedicated worker session recording for SubPi to keep the primary Pi chat session history uncluttered.
+- **Tailscale Host Auto-Detection**: Auto-detects local machine tailnet hostname and displays the ready-to-copy `tailscale serve` command.
+
 ## [1.0.0-alpha.4] - 2026-09-19
 
 ### Added

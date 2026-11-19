@@ -1,6 +1,6 @@
 # Foci Dashboard
 
-**A desktop workspace for Pi and your coding projects.** Chat with Pi, browse and edit project files, review sessions, use skills and plugins, and delegate bounded tasks to worker agents—all from one local app.
+**A desktop workspace for Pi and your coding projects.** Chat with Pi, browse and edit project files, review sessions, use skills and plugins, and orchestrate autonomous multi-agent workers with interactive plan management—all from one local app.
 
 Pi Dashboard is now **Foci Dashboard**. Pi remains the assistant inside the app. Foci runs on your computer and works with your existing project folders and Pi setup.
 
@@ -12,41 +12,46 @@ Pi Dashboard is now **Foci Dashboard**. Pi remains the assistant inside the app.
 
 ## What is included
 
-- **Chat and sessions:** streaming Pi conversations, model selection, saved history, branching, and compaction through the active Pi runtime.
-- **Files and editor:** workspace browsing, uploads to the project `uploaded/` folder, read-only PDF previews, and a CodeMirror editor with Git state indicators.
-- **Terminal:** an optional local pseudo-terminal powered by `node-pty`.
+- **Chat and continuous session pipeline:** streaming Pi conversations, model selection, saved history, branching, and compaction through the active Pi runtime. Includes draggable floating chat panels accessible across both the Files and Workers tabs to maintain a single continuous conversation with Pi.
+- **Files, editor & 960px workspace:** expanded 960px workspace window height, workspace tree browsing, CodeMirror editor with Git state indicators, diff view, and dedicated 3-tier Memory Bank controls.
+- **Built-in Image Viewer:** rich image previewing with zoom (+ / − / 100% / Fit), copy path, download, and "Send to Chat". Fully supported on mobile devices over Tailscale with fast base64 data preview and authenticated session fallbacks.
+- **Mobile Camera & File Uploader:** instant camera photo capture (`📷 Snap photo`) and device file upload (`⇧ Upload files`) directly into the project's collision-safe `uploaded/` folder.
+- **Inline PDF previewer:** read-only embedded PDF viewer integrated directly in the workspace pane.
+- **Multitask Worker Board & Plan Graph:** visual task plan graph with execution status, progress bar, task prompt inspection before and after execution, and per-task CLI/model dropdown overrides.
+- **Terminal:** optional local pseudo-terminal powered by `node-pty`.
 - **App Previewer:** responsive previews for workspace HTML files and local development servers.
 - **Skills and plugins:** bundled skills plus reviewed local plugin tools and UI.
-- **Experience presets:** Basic, Developer, Business, or a custom selection of optional features and worker providers.
-- **Private remote access:** optional Tailscale Serve configuration with Dashboard authentication.
+- **Private remote access:** optional Tailscale Serve configuration with auto-detected tailnet hostname and Dashboard session authentication.
 
-## Background workers
+## Background workers & Plan Management
 
-The Workers screen can delegate bounded Research, Review, or Implement tasks to:
+The Workers screen provides structured, autonomous multi-step plan execution and bounded task delegation to:
 
-- Sub-PI
+- Sub-PI (with isolated session storage dedicated to the Workers tab)
 - Google Antigravity CLI (`agy`)
 - OpenAI Codex CLI (`codex`)
 - Anthropic Claude CLI (`claude`)
 
-One lightweight supervisor owns each project data directory. It runs one delegated job at a time, queues additional work, stores each task durably, survives UI/backend reconnection, and marks unexpectedly interrupted work honestly instead of replaying it. Cancellation targets only the owned process tree.
-
-Completed tasks include bounded results, compact run history, and per-run text changes for Git workspaces. Codex can continue a recorded native CLI session. Providers without verified native continuation start a clearly labeled new session from a structured saved handoff. Turn limits are enforceable only for Sub-PI; all providers use a 1-30 minute deadline and a 4-64 KB displayed result cap.
-
-Worker prompts and process working directories are scoped to the active project. Codex also uses its supported workspace sandbox. External CLIs still run with the permissions of the local user, so review worker changes before accepting them.
+### Key Worker & Plan Capabilities:
+- **Interactive Plan Graph:** Pi builds and owns the overall plan. Tasks display an outline, status indicators, and a visual completion bar.
+- **Task Prompt Inspection:** Click into any planned task to inspect the exact prompt planned for the model prior to execution, or review completed output.
+- **Dynamic CLI & Model Picker:** Each task has an interactive dropdown allowing you to switch the worker CLI and specific model even while another task is running.
+- **Isolated Worker Sessions:** SubPi sessions are stored exclusively in worker sessions, keeping your primary Pi chat history uncluttered.
+- **Durable Supervisor:** One lightweight supervisor owns each project data directory. It queues work, stores tasks durably, survives backend reconnection, and safely marks interrupted work.
+- **Floating Chat Integration:** Talk with Pi directly from the Workers screen to discuss plan steps, request adjustments, or review outputs without leaving the board.
 
 See [Worker supervisor operations](./docs/worker-supervisor.md) for storage, recovery, continuation, change-tracking limits, and troubleshooting.
 
 ## Install or run on Windows
 
-The latest prerelease is **1.0.0-alpha.4**. Download the Windows installer from the [GitHub release page](https://github.com/mwiltb-design/pi-dashboard/releases/tag/v1.0.0-alpha.4), or build it from source using the steps below:
+The latest prerelease is **1.0.0-alpha.4**. Download the Windows installer from the [GitHub release page](https://github.com/mwiltb-design/foci-restart-Nov/releases), or build it from source using the steps below:
 
 1. Install [Node.js 20 or newer](https://nodejs.org/) and [Git](https://git-scm.com/).
 2. In PowerShell, run:
 
    ```powershell
-   git clone https://github.com/mwiltb-design/pi-dashboard.git
-   cd pi-dashboard
+   git clone https://github.com/mwiltb-design/foci-restart-Nov.git
+   cd foci-restart-Nov
    npm install
    npm run dist:windows
    ```
@@ -63,7 +68,7 @@ The current version is **1.0.0-alpha.4**. Recent upgrades:
 
 | Version | Upgrade |
 | --- | --- |
-| `1.0.0-alpha.4` | Windows installer, desktop login fix, and movable Files-tab chat panel sharing the active Pi session, with visible open-file, cursor, and selected-text context. |
+| `1.0.0-alpha.4` (Latest) | Interactive Plan Graph with prompt inspector and dynamic CLI/model picker; built-in Image Viewer with mobile Tailscale auth; mobile camera & file uploader; expanded 960px workspace window; floating chat pipeline across Files and Workers tabs; SubPi session isolation; auto-detecting Tailnet hostname. |
 | `1.0.0-alpha.3` | First-pass Foci Dashboard rebrand with updated UI branding, docs, launcher copy, and Foci logo/favicon assets. |
 | `1.0.0-alpha.2` | Files-tab uploads, collision-safe `uploaded/` storage, and inline PDF viewing. |
 | `1.0.0-alpha.1` | Initial desktop alpha and durable multi-provider worker supervision. |
