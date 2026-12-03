@@ -725,6 +725,12 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
       json(response, 200, { tasks: snapshot.tasks })
       return
     }
+    const internalSubmissionMatch = url.pathname.match(/^\/internal\/workers\/tasks\/by-submission\/([^/]+)$/)
+    if (request.method === 'GET' && internalSubmissionMatch) {
+      const task = await workers.getBySubmissionId(decodeURIComponent(internalSubmissionMatch[1]))
+      json(response, task ? 200 : 404, task ?? { error: 'Worker task not found' })
+      return
+    }
     const internalTaskMatch = url.pathname.match(/^\/internal\/workers\/tasks\/([^/]+)$/)
     if (request.method === 'GET' && internalTaskMatch) {
       const task = await workers.get(decodeURIComponent(internalTaskMatch[1]))

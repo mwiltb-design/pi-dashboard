@@ -110,6 +110,7 @@ export class WorkerSupervisorClient {
   async shutdown(): Promise<void> { await this.call('shutdown') }
   async snapshot(): Promise<any> { return this.call('snapshot') }
   async get(id: string): Promise<WorkerTask | undefined> { return this.call('get', { id }) }
+  async getBySubmissionId(submissionId: string): Promise<WorkerTask | undefined> { return this.call('getBySubmissionId', { submissionId }) }
   async getArchivedTasks(): Promise<WorkerTask[]> { return this.call('getArchivedTasks') }
   async archiveTask(id: string): Promise<boolean> { return this.call('archiveTask', { id }) }
   async archiveAllCompleted(): Promise<number> { return this.call('archiveAllCompleted') }

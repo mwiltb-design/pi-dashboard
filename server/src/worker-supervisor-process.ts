@@ -51,6 +51,7 @@ async function dispatch(request: SupervisorRequest): Promise<unknown> {
       return { ok: true }
     case 'snapshot': return coordinator.snapshot()
     case 'get': return coordinator.get(String(params.id ?? ''))
+    case 'getBySubmissionId': return coordinator.getBySubmissionId(String(params.submissionId ?? ''))
     case 'getArchivedTasks': return coordinator.getArchivedTasks()
     case 'archiveTask': return coordinator.archiveTask(String(params.id ?? ''))
     case 'archiveAllCompleted': return coordinator.archiveAllCompleted()

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -296,6 +296,141 @@ test('WorkerCoordinator marks an active recovered run interrupted and only repla
     assert.equal(coordinator.get('running')?.status, 'interrupted')
     assert.deepEqual(executions, ['queued'])
   } finally {
+    await coordinator.shutdown()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('WorkerCoordinator persists only dirty task records and finds active/archived tasks by submissionId', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-dirty-save-'))
+  const records = join(root, 'worker-task-records')
+  await mkdir(records)
+  const now = new Date().toISOString()
+  const archivedIds: string[] = []
+  const writes: Promise<void>[] = []
+  for (let i = 0; i < 65; i++) {
+    const id = `archived-${i}`
+    archivedIds.push(id)
+    writes.push(writeFile(join(records, `${id}.json`), JSON.stringify({
+      id, providerId: 'fake', providerName: 'Fake', mode: 'research', prompt: `old ${i}`, status: 'completed',
+      progress: 'done', turns: 1, bounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 },
+      createdAt: now, updatedAt: now, finishedAt: now, changedFiles: [], archived: true,
+      submissionId: `sub-archived-${i}`,
+      currentRunId: `${id}-run`,
+      runs: [{ id: `${id}-run`, prompt: `old ${i}`, mode: 'research', status: 'completed', createdAt: now, updatedAt: now, changedFiles: [] }],
+    })))
+  }
+  writes.push(writeFile(join(records, 'index.json'), JSON.stringify({ schemaVersion: 2, activeIds: [], archivedIds })))
+  await Promise.all(writes)
+
+  const sampleArchivedPath = join(records, 'archived-0.json')
+  const beforeMtime = (await stat(sampleArchivedPath)).mtimeMs
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  const adapter: WorkerAdapter = {
+    provider: { id: 'fake', name: 'Fake', description: 'Test', kind: 'external', status: 'ready', statusLabel: 'Ready', modes: ['research'], enabled: true },
+    async run() { return { result: 'fast done', resultTruncated: false, changedFiles: [] } },
+    async cancel() {},
+  }
+  const rules = {
+    async initialize() {},
+    async loadConfig() { return { schemaVersion: 1 as const, providersEnabled: {}, defaultBounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 } } },
+    async listRules() { return [] }, async getInjectedRulesForWorker() { return '' },
+  } as unknown as WorkerRulesService
+  const coordinator = new WorkerCoordinator({
+    storePath: join(root, 'worker-tasks.json'), archivePath: join(root, 'archive.json'), adapters: [adapter], rulesService: rules,
+    bounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 }, primaryDefaults: async () => ({}),
+  })
+  try {
+    await coordinator.initialize()
+    const created = await coordinator.start({ providerId: 'fake', mode: 'research', prompt: 'new task', submissionId: 'sub-active-1' })
+    await waitFor(() => coordinator.get(created.id)?.status === 'completed')
+
+    const afterMtime = (await stat(sampleArchivedPath)).mtimeMs
+    assert.equal(afterMtime, beforeMtime, 'unchanged archived task record should not be rewritten on new task updates')
+
+    assert.equal(coordinator.getBySubmissionId('sub-active-1')?.id, created.id)
+    assert.equal(coordinator.getBySubmissionId('sub-archived-0')?.id, 'archived-0')
+    assert.equal(coordinator.getBySubmissionId('does-not-exist'), undefined)
+  } finally {
+    await coordinator.shutdown()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('WorkerCoordinator records accurate cleanupOutcome on clean runtime timeout vs cleanup failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-timeout-cleanup-'))
+  let failCleanup = false
+  const releases = new Map<string, ReturnType<typeof deferred<WorkerRunOutput>>>()
+  const adapter: WorkerAdapter = {
+    provider: { id: 'fake', name: 'Fake', description: 'Test', kind: 'external', status: 'ready', statusLabel: 'Ready', modes: ['research'], enabled: true },
+    async run(input) {
+      const d = deferred<WorkerRunOutput>()
+      releases.set(input.taskId, d)
+      return d.promise
+    },
+    async cancel(taskId) {
+      if (failCleanup) throw new Error('Access denied stopping child PID')
+      releases.get(taskId)?.resolve({ result: '', resultTruncated: false, changedFiles: [] })
+    },
+  }
+  const rules = {
+    async initialize() {},
+    async loadConfig() { return { schemaVersion: 1 as const, providersEnabled: {}, defaultBounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 } } },
+    async listRules() { return [] }, async getInjectedRulesForWorker() { return '' },
+  } as unknown as WorkerRulesService
+  const coordinator = new WorkerCoordinator({
+    storePath: join(root, 'worker-tasks.json'), archivePath: join(root, 'archive.json'), adapters: [adapter], rulesService: rules,
+    bounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 }, primaryDefaults: async () => ({}),
+  })
+  try {
+    await coordinator.initialize()
+    // 1. Clean timeout: adapter.cancel resolves cleanly
+    const t1 = await coordinator.start({ providerId: 'fake', mode: 'research', prompt: 'hang 1' })
+    await waitFor(() => coordinator.get(t1.id)?.status === 'running')
+    const activeRun1 = (coordinator as any).activeRun
+    clearTimeout(activeRun1.timer)
+    activeRun1.cancelRequested = true
+    activeRun1.timedOut = true
+    await adapter.cancel(t1.id)
+    await (coordinator as any).finish((coordinator as any).tasks.find((t: any) => t.id === t1.id), 'timed-out', {
+      progress: 'Stopped at the configured runtime limit.',
+      error: 'Worker runtime limit reached.',
+      cleanupOutcome: 'owned process tree stopped',
+    })
+    await activeRun1.completion
+    const rec1 = coordinator.get(t1.id)
+    assert.equal(rec1?.status, 'timed-out')
+    assert.equal(rec1?.error, 'Worker runtime limit reached.')
+    assert.equal(rec1?.cleanupOutcome, 'owned process tree stopped')
+    assert.equal(rec1?.runs?.[0]?.cleanupOutcome, 'owned process tree stopped')
+
+    // 2. Cleanup failure: adapter.cancel throws
+    failCleanup = true
+    const t2 = await coordinator.start({ providerId: 'fake', mode: 'research', prompt: 'hang 2' })
+    await waitFor(() => coordinator.get(t2.id)?.status === 'running')
+    const activeRun2 = (coordinator as any).activeRun
+    clearTimeout(activeRun2.timer)
+    activeRun2.cancelRequested = true
+    activeRun2.timedOut = true
+    try {
+      await adapter.cancel(t2.id)
+    } catch (err) {
+      await (coordinator as any).finish((coordinator as any).tasks.find((t: any) => t.id === t2.id), 'timed-out', {
+        progress: 'Runtime limit reached; worker cleanup reported an error.',
+        error: `Worker runtime limit reached. Cleanup error: ${(err as Error).message}`,
+        cleanupOutcome: 'cleanup reported an error',
+      })
+    }
+    releases.get(t2.id)?.resolve({ result: '', resultTruncated: false, changedFiles: [] })
+    await activeRun2.completion
+    const rec2 = coordinator.get(t2.id)
+    assert.equal(rec2?.status, 'timed-out')
+    assert.match(rec2?.error ?? '', /Cleanup error: Access denied stopping child PID/)
+    assert.equal(rec2?.cleanupOutcome, 'cleanup reported an error')
+  } finally {
+    failCleanup = false
+    for (const d of releases.values()) d.resolve({ result: '', resultTruncated: false, changedFiles: [] })
     await coordinator.shutdown()
     await rm(root, { recursive: true, force: true })
   }

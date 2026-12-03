@@ -10,11 +10,26 @@ function getPort(): number {
   return Number(process.env.PORT ?? 4317)
 }
 
-const MAX_RESPONSE_BYTES = 64 * 1024
+const MAX_RESPONSE_BYTES = 512 * 1024
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
 const POLL_MS = 2_000
 const MAX_DELEGATE_WAIT_MS = 31 * 60_000
 const CLEANUP_GRACE_MS = 30_000
 const MAX_CONSECUTIVE_POLL_FAILURES = 5
+const RECOVERY_RETRY_DELAYS_MS = [0, 400, 1_200]
+
+export type WorkerRequestErrorKind = 'request_timeout' | 'caller_cancelled' | 'network_error' | 'http_error' | 'response_too_large' | 'invalid_response'
+
+class WorkerRequestError extends Error {
+  constructor(
+    message: string,
+    readonly kind: WorkerRequestErrorKind,
+    readonly statusCode?: number,
+  ) {
+    super(message)
+    this.name = 'WorkerRequestError'
+  }
+}
 
 const httpAgent = new Agent({
   keepAlive: true,
@@ -22,9 +37,49 @@ const httpAgent = new Agent({
   keepAliveMsecs: 10_000,
 })
 
-function request(method: string, path: string, body?: unknown): Promise<Record<string, unknown>> {
-  const payload = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new WorkerRequestError('Caller cancelled the worker wait', 'caller_cancelled'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new WorkerRequestError('Caller cancelled the worker wait', 'caller_cancelled'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function request(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<Record<string, unknown>> {
+  const payload = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
+  const timeoutMs = options?.timeoutMs ?? Number(process.env.PI_DASHBOARD_WORKER_REQUEST_TIMEOUT_MS ?? DEFAULT_REQUEST_TIMEOUT_MS)
+  const signal = options?.signal
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new WorkerRequestError('Caller cancelled the worker request', 'caller_cancelled'))
+      return
+    }
+    let settled = false
+    const finish = (error?: Error, value?: Record<string, unknown>) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      if (error) reject(error)
+      else resolve(value as Record<string, unknown>)
+    }
+
     const req = httpRequest({
       agent: httpAgent,
       host: '127.0.0.1',
@@ -36,50 +91,113 @@ function request(method: string, path: string, body?: unknown): Promise<Record<s
         'content-type': 'application/json',
         'content-length': String(payload.length),
       },
-      timeout: 60_000,
+      timeout: timeoutMs,
     }, (response) => {
       const chunks: Buffer[] = []
       let size = 0
       response.on('data', (chunk: Buffer) => {
         size += chunk.length
-        if (size > MAX_RESPONSE_BYTES) response.destroy(new Error('Worker response is too large'))
-        else chunks.push(chunk)
+        if (size > MAX_RESPONSE_BYTES) {
+          response.destroy(new WorkerRequestError('Worker response is too large', 'response_too_large'))
+        } else {
+          chunks.push(chunk)
+        }
       })
-      response.on('error', reject)
+      response.on('error', (err) => finish(err instanceof WorkerRequestError ? err : new WorkerRequestError(err.message || 'Worker response failed', 'network_error')))
       response.on('end', () => {
         let parsed: Record<string, unknown>
-        try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> } catch { reject(new Error('Dashboard returned an invalid worker response')); return }
-        if ((response.statusCode ?? 500) >= 400) reject(new Error(typeof parsed.error === 'string' ? parsed.error : 'Worker request failed'))
-        else resolve(parsed)
+        try {
+          parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+        } catch {
+          finish(new WorkerRequestError('Dashboard returned an invalid worker response', 'invalid_response', response.statusCode))
+          return
+        }
+        const statusCode = response.statusCode ?? 500
+        if (statusCode >= 400) {
+          const message = typeof parsed.error === 'string' ? parsed.error : 'Worker request failed'
+          finish(new WorkerRequestError(message, statusCode === 504 ? 'request_timeout' : 'http_error', statusCode))
+        } else {
+          finish(undefined, parsed)
+        }
       })
     })
-    req.on('timeout', () => req.destroy(new Error('Worker request timed out')))
-    req.on('error', reject)
+
+    const onAbort = () => {
+      req.destroy(new WorkerRequestError('Caller cancelled the worker request', 'caller_cancelled'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    req.on('timeout', () => req.destroy(new WorkerRequestError('Worker request timed out', 'request_timeout')))
+    req.on('error', (err) => finish(err instanceof WorkerRequestError ? err : new WorkerRequestError(err.message || 'Worker request failed', 'network_error')))
     req.end(payload)
   })
+}
+
+async function recoverTaskBySubmissionId(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<{ task?: Record<string, unknown>; lookupError?: WorkerRequestError }> {
+  let lastError: WorkerRequestError | undefined
+  for (const delayMs of RECOVERY_RETRY_DELAYS_MS) {
+    if (delayMs > 0) {
+      try {
+        await sleep(delayMs, signal)
+      } catch (err) {
+        return { lookupError: err instanceof WorkerRequestError ? err : new WorkerRequestError('Caller cancelled recovery lookup', 'caller_cancelled') }
+      }
+    }
+    try {
+      const task = await request('GET', `/internal/workers/tasks/by-submission/${encodeURIComponent(submissionId)}`, undefined, {
+        timeoutMs: 15_000,
+        signal,
+      })
+      if (task && task.id) return { task }
+    } catch (err) {
+      const wrapped = err instanceof WorkerRequestError ? err : new WorkerRequestError(err instanceof Error ? err.message : 'Recovery lookup failed', 'network_error')
+      if (wrapped.kind === 'caller_cancelled') return { lookupError: wrapped }
+      lastError = wrapped
+      // If 404 on first try, still allow next backoff retry in case supervisor is finishing admission
+    }
+  }
+  return { lookupError: lastError }
 }
 
 async function pollTaskUntilDone(
   id: string,
   initialTask: Record<string, unknown>,
   waitDeadline: number,
-): Promise<{ task: Record<string, unknown>; waitEnded: boolean }> {
+  signal?: AbortSignal,
+): Promise<{ task: Record<string, unknown>; waitEnded: boolean; waitReason?: 'deadline' | 'poll_errors' | 'caller_cancelled'; lastPollError?: string }> {
   let task = initialTask
   let consecutiveFailures = 0
+  let lastPollError: string | undefined
+  const pollIntervalMs = Number(process.env.PI_DASHBOARD_WORKER_POLL_MS ?? POLL_MS)
 
   while (task.status === 'queued' || task.status === 'starting' || task.status === 'running' || task.status === 'cancelling') {
-    if (Date.now() >= waitDeadline) {
-      return { task, waitEnded: true }
+    if (signal?.aborted) {
+      return { task, waitEnded: true, waitReason: 'caller_cancelled' }
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+    if (Date.now() >= waitDeadline) {
+      return { task, waitEnded: true, waitReason: 'deadline' }
+    }
     try {
-      const latest = await request('GET', `/internal/workers/tasks/${encodeURIComponent(id)}`)
+      await sleep(pollIntervalMs, signal)
+    } catch {
+      return { task, waitEnded: true, waitReason: 'caller_cancelled' }
+    }
+    try {
+      const latest = await request('GET', `/internal/workers/tasks/${encodeURIComponent(id)}`, undefined, { signal })
       task = latest
       consecutiveFailures = 0
-    } catch {
+      lastPollError = undefined
+    } catch (err) {
+      if (err instanceof WorkerRequestError && err.kind === 'caller_cancelled') {
+        return { task, waitEnded: true, waitReason: 'caller_cancelled' }
+      }
       consecutiveFailures++
+      lastPollError = err instanceof Error ? err.message : 'Unable to poll worker task'
       if (consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
-        return { task, waitEnded: true }
+        return { task, waitEnded: true, waitReason: 'poll_errors', lastPollError }
       }
     }
   }
@@ -125,8 +243,9 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         resultLimitKb: Type.Optional(Type.Number({ minimum: 1, maximum: 64, description: 'Maximum result size in KB (1-64)' })),
       }, { description: 'Optional execution bounds override' })),
     }),
-    async execute(toolCallId, parameters) {
+    async execute(toolCallId, parameters, signal?: AbortSignal) {
       let id = ''
+      let recoveredFromSubmissionError = false
       try {
         const payload = {
           role: parameters.role,
@@ -146,45 +265,99 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         }
         let created: Record<string, unknown>
         try {
-          created = await request('POST', '/internal/workers/tasks', payload)
+          created = await request('POST', '/internal/workers/tasks', payload, { signal })
         } catch (postError) {
-          let recovered: Record<string, unknown> | undefined
-          try {
-            const list = await request('GET', '/internal/workers/tasks')
-            const tasks = Array.isArray(list.tasks) ? list.tasks as Record<string, unknown>[] : []
-            const targetPrompt = parameters.prompt.trim()
-            const targetProvider = parameters.providerId || 'sub-pi'
-            recovered = tasks.find((t) =>
-              t.submissionId === toolCallId ||
-              (['queued', 'starting', 'running'].includes(String(t.status)) &&
-                t.providerId === targetProvider &&
-                t.mode === parameters.mode &&
-                typeof t.prompt === 'string' &&
-                t.prompt.trim() === targetPrompt)
-            )
-          } catch {}
+          const reqError = postError instanceof WorkerRequestError
+            ? postError
+            : new WorkerRequestError(postError instanceof Error ? postError.message : 'Worker delegation failed', 'network_error')
+
+          // Do not attempt recovery for deterministic 4xx validation/permission rejections
+          if (reqError.kind === 'http_error' && reqError.statusCode !== undefined && reqError.statusCode >= 400 && reqError.statusCode < 500) {
+            throw reqError
+          }
+
+          // For timeouts, network errors, 5xx, or caller cancellation after send, attempt lightweight recovery by submissionId
+          const recoverySignal = reqError.kind === 'caller_cancelled' ? undefined : signal
+          const { task: recovered, lookupError } = await recoverTaskBySubmissionId(toolCallId, recoverySignal)
           if (recovered && recovered.id) {
             created = recovered
+            recoveredFromSubmissionError = true
           } else {
-            throw postError
+            const isUncertain = reqError.kind === 'request_timeout' || reqError.kind === 'network_error' || reqError.kind === 'caller_cancelled' || (reqError.statusCode !== undefined && reqError.statusCode >= 500)
+            if (isUncertain) {
+              const failureKind = reqError.kind === 'caller_cancelled'
+                ? 'caller_cancelled'
+                : reqError.kind === 'request_timeout'
+                  ? 'request_timeout'
+                  : 'request_error'
+              const summary = {
+                taskId: '',
+                submissionId: toolCallId,
+                status: 'submission_uncertain',
+                failureKind,
+                recoverable: true,
+                error: reqError.message,
+                lookupError: lookupError?.message,
+                message: 'The Dashboard worker submission request did not complete cleanly, and the task ID could not be confirmed immediately. The worker task MAY still have been accepted and may be running in the background. DO NOT blindly resubmit a duplicate task. Call dashboard_get_worker_task with taskId set to this submissionId to check if it was accepted.',
+              }
+              return {
+                content: [{ type: 'text', text: JSON.stringify(summary, null, 2) }],
+                details: summary,
+                isError: true,
+              }
+            }
+            throw reqError
           }
         }
         id = String(created.id ?? '')
         if (!id) throw new Error('Dashboard did not return a worker task ID')
 
+        // If the caller cancelled while POST was in flight, we still recovered the task ID—return it immediately without waiting
+        if (signal?.aborted) {
+          const summary = {
+            taskId: id,
+            submissionId: toolCallId,
+            status: ['queued', 'starting', 'running', 'cancelling'].includes(String(created.status)) ? 'still_running' : created.status,
+            actualStatus: created.status,
+            waitEnded: true,
+            failureKind: 'caller_cancelled',
+            recovered: recoveredFromSubmissionError,
+            message: 'Caller cancelled waiting, but the worker task was accepted. Use dashboard_get_worker_task with this taskId to check progress or retrieve the result.',
+            sessionId: created.sessionId,
+            result: created.result,
+            resultTruncated: created.resultTruncated,
+            changedFiles: created.changedFiles,
+            error: created.error,
+          }
+          return {
+            content: [{ type: 'text', text: JSON.stringify(summary, null, 2) }],
+            details: summary,
+            isError: false,
+          }
+        }
+
         const bounds = created.bounds as Record<string, unknown> | undefined
         const taskTimeoutMs = typeof bounds?.timeoutMs === 'number' ? bounds.timeoutMs : MAX_DELEGATE_WAIT_MS - CLEANUP_GRACE_MS
         const waitDeadline = Date.now() + Math.min(MAX_DELEGATE_WAIT_MS, Math.max(60_000, taskTimeoutMs + CLEANUP_GRACE_MS))
 
-        const { task, waitEnded } = await pollTaskUntilDone(id, created, waitDeadline)
+        const { task, waitEnded, waitReason, lastPollError } = await pollTaskUntilDone(id, created, waitDeadline, signal)
 
         if (waitEnded && (task.status === 'queued' || task.status === 'starting' || task.status === 'running' || task.status === 'cancelling')) {
           const summary = {
             taskId: id,
+            submissionId: toolCallId,
             status: 'still_running',
             actualStatus: task.status,
             waitEnded: true,
-            message: 'The worker task is still running in the background. DO NOT submit this task again. Use dashboard_get_worker_task with this taskId to check progress or retrieve the final result.',
+            waitReason,
+            ...(waitReason === 'caller_cancelled' ? { failureKind: 'caller_cancelled' } : waitReason === 'poll_errors' ? { failureKind: 'poll_timeout' } : {}),
+            ...(recoveredFromSubmissionError ? { recovered: true } : {}),
+            ...(lastPollError ? { pollError: lastPollError } : {}),
+            message: waitReason === 'caller_cancelled'
+              ? 'Caller stopped waiting while the worker task is still running in the background. DO NOT submit this task again. Use dashboard_get_worker_task with this taskId to check progress or retrieve the final result.'
+              : waitReason === 'poll_errors'
+                ? 'Polling the Dashboard temporarily failed, but the worker task was already accepted and may still be running. DO NOT submit this task again. Use dashboard_get_worker_task with this taskId to check progress or retrieve the final result.'
+                : 'The worker task is still running in the background. DO NOT submit this task again. Use dashboard_get_worker_task with this taskId to check progress or retrieve the final result.',
             sessionId: task.sessionId,
             result: task.result,
             resultTruncated: task.resultTruncated,
@@ -200,7 +373,11 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
 
         const summary = {
           taskId: id,
+          submissionId: toolCallId,
           status: task.status,
+          ...(task.status === 'timed-out' ? { failureKind: 'worker_runtime_timeout' } : {}),
+          ...(recoveredFromSubmissionError ? { recovered: true } : {}),
+          ...(task.cleanupOutcome ? { cleanupOutcome: task.cleanupOutcome } : {}),
           sessionId: task.sessionId,
           result: task.result,
           resultTruncated: task.resultTruncated,
@@ -214,17 +391,21 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Worker delegation failed'
+        const failureKind = error instanceof WorkerRequestError ? error.kind : 'request_error'
+        const details = {
+          taskId: id,
+          submissionId: toolCallId,
+          status: id ? 'still_running' : 'failed',
+          failureKind,
+          sessionId: undefined,
+          result: undefined,
+          resultTruncated: false,
+          changedFiles: undefined,
+          error: message,
+        }
         return {
-          content: [{ type: 'text', text: message }],
-          details: {
-            taskId: id,
-            status: id ? 'still_running' : 'failed',
-            sessionId: undefined,
-            result: undefined,
-            resultTruncated: false,
-            changedFiles: undefined,
-            error: message,
-          },
+          content: [{ type: 'text', text: JSON.stringify(details, null, 2) }],
+          details,
           isError: !id,
         }
       }
@@ -310,14 +491,24 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       taskId: Type.String({ minLength: 1, description: 'The task ID returned from dashboard_delegate_worker.' }),
       waitSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 300, description: 'Optional number of seconds to wait/poll for completion before returning current status (default 30, max 300).' })),
     }),
-    async execute(toolCallId, parameters) {
-      const id = parameters.taskId.trim()
+    async execute(toolCallId, parameters, signal?: AbortSignal) {
+      const requestedId = parameters.taskId.trim()
       try {
-        const initial = await request('GET', `/internal/workers/tasks/${encodeURIComponent(id)}`)
+        let initial: Record<string, unknown>
+        try {
+          initial = await request('GET', `/internal/workers/tasks/${encodeURIComponent(requestedId)}`, undefined, { signal })
+        } catch (firstErr) {
+          if (firstErr instanceof WorkerRequestError && firstErr.statusCode === 404) {
+            initial = await request('GET', `/internal/workers/tasks/by-submission/${encodeURIComponent(requestedId)}`, undefined, { signal })
+          } else {
+            throw firstErr
+          }
+        }
+        const id = String(initial.id ?? requestedId)
         const waitSeconds = typeof parameters.waitSeconds === 'number' ? Math.min(300, Math.max(0, parameters.waitSeconds)) : 30
         const waitDeadline = Date.now() + waitSeconds * 1000
 
-        const { task, waitEnded } = await pollTaskUntilDone(id, initial, waitDeadline)
+        const { task, waitEnded, waitReason, lastPollError } = await pollTaskUntilDone(id, initial, waitDeadline, signal)
 
         if (waitEnded && (task.status === 'queued' || task.status === 'starting' || task.status === 'running' || task.status === 'cancelling')) {
           const summary = {
@@ -325,6 +516,9 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
             status: 'still_running',
             actualStatus: task.status,
             waitEnded: true,
+            waitReason,
+            ...(waitReason === 'caller_cancelled' ? { failureKind: 'caller_cancelled' } : waitReason === 'poll_errors' ? { failureKind: 'poll_timeout' } : {}),
+            ...(lastPollError ? { pollError: lastPollError } : {}),
             message: 'The worker task is still running in the background. Call dashboard_get_worker_task again later or proceed with other work.',
             sessionId: task.sessionId,
             result: task.result,
@@ -342,6 +536,8 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         const summary = {
           taskId: id,
           status: task.status,
+          ...(task.status === 'timed-out' ? { failureKind: 'worker_runtime_timeout' } : {}),
+          ...(task.cleanupOutcome ? { cleanupOutcome: task.cleanupOutcome } : {}),
           sessionId: task.sessionId,
           result: task.result,
           resultTruncated: task.resultTruncated,
@@ -355,17 +551,20 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to retrieve worker task status'
+        const failureKind = error instanceof WorkerRequestError ? error.kind : 'request_error'
+        const details = {
+          taskId: requestedId,
+          status: failureKind === 'request_timeout' || failureKind === 'network_error' ? 'lookup_uncertain' : 'failed',
+          failureKind,
+          sessionId: undefined,
+          result: undefined,
+          resultTruncated: false,
+          changedFiles: undefined,
+          error: message,
+        }
         return {
-          content: [{ type: 'text', text: message }],
-          details: {
-            taskId: id,
-            status: 'failed',
-            sessionId: undefined,
-            result: undefined,
-            resultTruncated: false,
-            changedFiles: undefined,
-            error: message,
-          },
+          content: [{ type: 'text', text: JSON.stringify(details, null, 2) }],
+          details,
           isError: true,
         }
       }

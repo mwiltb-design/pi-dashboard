@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { WebSocket } from 'ws'
@@ -108,6 +109,10 @@ export class ProviderLoginSession {
     this.loginTimer = null
     this.ptyProcess = null
     this.browser = null
+    if (process.platform === 'win32' && typeof proc.pid === 'number' && proc.pid > 0) {
+      execFile('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {})
+      return
+    }
     try {
       proc.kill()
     } catch {}

@@ -1,7 +1,22 @@
-﻿import { homedir } from 'node:os'
+﻿import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
 import type { WebSocket } from 'ws'
 import pty from '@homebridge/node-pty-prebuilt-multiarch'
 import { resolveExecutable } from './process-control.js'
+
+function safeTerminatePty(proc: any): void {
+  if (!proc) return
+  if (process.platform === 'win32') {
+    const pid = typeof proc.pid === 'number' ? proc.pid : 0
+    if (pid > 0) {
+      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
+      return
+    }
+  }
+  try {
+    proc.kill()
+  } catch {}
+}
 
 export class WorkerConsoleSession {
   private ptyProcess: any = null
@@ -81,17 +96,14 @@ export class WorkerConsoleSession {
               proc.resize(Math.max(10, Math.min(300, message.cols)), Math.max(5, Math.min(100, message.rows)))
             } catch {}
           } else if (message.type === 'close') {
-            proc.kill()
+            void this.stop()
           }
         } catch {}
       })
 
       browser.on('close', () => {
-        if (this.ptyProcess) {
-          try { this.ptyProcess.kill() } catch {}
-          this.ptyProcess = null
-        }
         if (this.browser === browser) this.browser = null
+        void this.stop()
       })
 
       // Send initial ready signal
@@ -111,8 +123,6 @@ export class WorkerConsoleSession {
     if (!proc) return
     this.ptyProcess = null
     this.browser = null
-    try {
-      proc.kill()
-    } catch {}
+    safeTerminatePty(proc)
   }
 }

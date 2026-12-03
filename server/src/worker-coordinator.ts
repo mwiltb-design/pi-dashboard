@@ -64,6 +64,8 @@ export class WorkerCoordinator extends EventEmitter {
   private activeRun?: ActiveRun
   private admissionChain = Promise.resolve()
   private saveChain = Promise.resolve()
+  private dirtyTaskIds = new Set<string>()
+  private dirtyIndex = false
   private shuttingDown = false
   private readonly changeTracker?: WorkerChangeTracker
 
@@ -126,8 +128,18 @@ export class WorkerCoordinator extends EventEmitter {
     }
 
     // 3. Enforce 15 task retention rule
-    this.enforceRetentionLimit()
-    await this.save()
+    const retentionChanged = this.enforceRetentionLimit()
+    if (!loadedPerTaskRecords || retentionChanged) {
+      this.markAllDirty()
+    } else {
+      // Only persist tasks that were reconciled (e.g. interrupted on startup)
+      for (const task of this.tasks) {
+        if (task.status === 'interrupted') this.markDirty(task.id, false)
+      }
+    }
+    if (this.dirtyTaskIds.size > 0 || this.dirtyIndex) {
+      await this.save()
+    }
     this.schedule()
   }
 
@@ -233,6 +245,13 @@ export class WorkerCoordinator extends EventEmitter {
     return task ? this.cloneTask(task) : undefined
   }
 
+  getBySubmissionId(submissionId: string): WorkerTask | undefined {
+    const normalized = submissionId.trim()
+    if (!normalized) return undefined
+    const task = this.tasks.find((candidate) => candidate.submissionId === normalized) ?? this.archivedTasks.find((candidate) => candidate.submissionId === normalized)
+    return task ? this.cloneTask(task) : undefined
+  }
+
   getArchivedTasks(): WorkerTask[] {
     return this.archivedTasks.map((task) => ({ ...this.cloneTask(task), archived: true }))
   }
@@ -257,6 +276,7 @@ export class WorkerCoordinator extends EventEmitter {
       task.archived = true
       // Prepend to archive, avoiding duplicate IDs
       this.archivedTasks = [task, ...this.archivedTasks.filter((t) => t.id !== task.id)].slice(0, MAX_ARCHIVE_TASKS)
+      this.markDirty(task.id, true)
       await this.save()
       this.emit('changed')
       return true
@@ -285,6 +305,7 @@ export class WorkerCoordinator extends EventEmitter {
         this.archivedTasks.unshift(t)
         existingIds.add(t.id)
       }
+      this.markDirty(t.id, true)
     }
     this.archivedTasks = this.archivedTasks.slice(0, MAX_ARCHIVE_TASKS)
 
@@ -301,6 +322,7 @@ export class WorkerCoordinator extends EventEmitter {
     if (task) {
       task.archived = false
       this.tasks.unshift(task)
+      this.markDirty(task.id, true)
       this.enforceRetentionLimit()
       await this.save()
       this.emit('changed', task)
@@ -331,6 +353,7 @@ export class WorkerCoordinator extends EventEmitter {
           this.archivedTasks.unshift(t)
           existingIds.add(t.id)
         }
+        this.markDirty(t.id, true)
       }
       this.archivedTasks = this.archivedTasks.slice(0, MAX_ARCHIVE_TASKS)
       return true
@@ -386,6 +409,8 @@ export class WorkerCoordinator extends EventEmitter {
       if (activeDuplicate) {
         if (input.submissionId && !activeDuplicate.submissionId) {
           activeDuplicate.submissionId = input.submissionId
+          this.markDirty(activeDuplicate.id, false)
+          await this.save()
         }
         return this.cloneTask(activeDuplicate)
       }
@@ -431,6 +456,7 @@ export class WorkerCoordinator extends EventEmitter {
       }
 
       this.tasks.unshift(task)
+      this.markDirty(task.id, true)
       this.enforceRetentionLimit()
       await this.save()
       this.emit('changed', task)
@@ -488,6 +514,7 @@ export class WorkerCoordinator extends EventEmitter {
         workerProcess: undefined,
         handoffContext: handoff,
       })
+      this.markDirty(task.id, false)
       await this.save()
       this.emit('changed', task)
       this.schedule()
@@ -543,6 +570,7 @@ export class WorkerCoordinator extends EventEmitter {
     }
     await this.finish(task, cleanupError ? 'failed' : 'cancelled', {
       progress: cleanupError ? 'Cancellation requested, but worker cleanup could not be confirmed.' : 'Cancelled by the user.',
+      cleanupOutcome: cleanupError ? 'cleanup reported an error' : 'owned process tree stopped',
       ...(cleanupError ? { error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError) } : {}),
     })
     if (!cleanupError) await run.completion
@@ -564,6 +592,7 @@ export class WorkerCoordinator extends EventEmitter {
     if (task) {
       await this.finish(task, cleanupError ? 'failed' : 'cancelled', {
         progress: cleanupError ? 'Dashboard shutdown could not confirm worker cleanup.' : 'Stopped because the Dashboard shut down.',
+        cleanupOutcome: cleanupError ? 'cleanup reported an error' : 'owned process tree stopped',
         ...(cleanupError ? { error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError) } : {}),
       })
     }
@@ -613,10 +642,15 @@ export class WorkerCoordinator extends EventEmitter {
         run.cancelRequested = true
         run.timedOut = true
         void adapter.cancel(task.id)
-          .then(() => this.finish(task, 'timed-out', { progress: 'Stopped at the configured runtime limit.', error: 'Worker runtime limit reached.' }))
+          .then(() => this.finish(task, 'timed-out', {
+            progress: 'Stopped at the configured runtime limit.',
+            error: 'Worker runtime limit reached.',
+            cleanupOutcome: 'owned process tree stopped',
+          }))
           .catch((error) => this.finish(task, 'timed-out', {
             progress: 'Runtime limit reached; worker cleanup reported an error.',
             error: `Worker runtime limit reached. Cleanup error: ${error instanceof Error ? error.message : String(error)}`,
+            cleanupOutcome: 'cleanup reported an error',
           }))
           .catch((error) => console.error('Unable to record worker timeout:', error))
       }, task.bounds.timeoutMs)
@@ -688,6 +722,7 @@ export class WorkerCoordinator extends EventEmitter {
         const changeSet = await this.changeTracker.captureChanges(run.runId).catch(() => undefined)
         if (changeSet) {
           task.changeSets = { ...(task.changeSets ?? {}), [run.runId]: changeSet }
+          this.markDirty(task.id, false)
           await this.save().catch(() => undefined)
         }
       }
@@ -740,6 +775,7 @@ export class WorkerCoordinator extends EventEmitter {
     if (!this.tasks.includes(task)) return
     Object.assign(task, patch, { updatedAt: new Date().toISOString() })
     this.patchCurrentRun(task, patch)
+    this.markDirty(task.id, false)
     await this.save()
     this.emit('changed', task)
   }
@@ -748,14 +784,16 @@ export class WorkerCoordinator extends EventEmitter {
     if (TERMINAL_STATUSES.has(task.status)) return
     const finishedAt = new Date().toISOString()
     const elapsedMs = task.startedAt ? Math.max(0, Date.parse(finishedAt) - Date.parse(task.startedAt)) : undefined
+    const cleanupOutcome = patch.cleanupOutcome ?? (status === 'cancelled' || status === 'timed-out' ? 'owned process tree stopped' : 'process exited')
     Object.assign(task, patch, {
       status,
       finishedAt,
       updatedAt: finishedAt,
       ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-      cleanupOutcome: status === 'cancelled' || status === 'timed-out' ? (patch.error ? 'cleanup reported an error' : 'owned process tree stopped') : 'process exited',
+      cleanupOutcome,
     })
-    this.patchCurrentRun(task, { ...patch, status, finishedAt: task.finishedAt, updatedAt: task.updatedAt })
+    this.patchCurrentRun(task, { ...patch, status, finishedAt: task.finishedAt, updatedAt: task.updatedAt, cleanupOutcome })
+    this.markDirty(task.id, false)
     this.enforceRetentionLimit()
     await this.save()
     this.emit('changed', task)
@@ -777,6 +815,17 @@ export class WorkerCoordinator extends EventEmitter {
     return result
   }
 
+  private markDirty(taskId: string, indexChanged: boolean): void {
+    this.dirtyTaskIds.add(taskId)
+    if (indexChanged) this.dirtyIndex = true
+  }
+
+  private markAllDirty(): void {
+    for (const task of this.tasks) this.dirtyTaskIds.add(task.id)
+    for (const task of this.archivedTasks) this.dirtyTaskIds.add(task.id)
+    this.dirtyIndex = true
+  }
+
   private async save(): Promise<void> {
     const operation = this.saveChain.then(() => this.saveDirect(), () => this.saveDirect())
     this.saveChain = operation.catch(() => undefined)
@@ -784,14 +833,38 @@ export class WorkerCoordinator extends EventEmitter {
   }
 
   private async saveDirect(): Promise<void> {
+    const dirtyIds = [...this.dirtyTaskIds]
+    const writeIndex = this.dirtyIndex
+    this.dirtyTaskIds.clear()
+    this.dirtyIndex = false
+    if (dirtyIds.length === 0 && !writeIndex) return
+
     const recordsDir = join(dirname(this.options.storePath), 'worker-task-records')
-    const records = [...this.tasks, ...this.archivedTasks]
-    await Promise.all(records.map((task) => atomicWriteFile(join(recordsDir, `${task.id}.json`), `${JSON.stringify(task, null, 2)}\n`)))
-    const index: WorkerIndex = {
-      schemaVersion: 2,
-      activeIds: this.tasks.map((task) => task.id),
-      archivedIds: this.archivedTasks.map((task) => task.id),
+    const byId = new Map<string, WorkerTask>()
+    for (const task of this.tasks) byId.set(task.id, task)
+    for (const task of this.archivedTasks) if (!byId.has(task.id)) byId.set(task.id, task)
+
+    const toWrite: WorkerTask[] = []
+    for (const id of dirtyIds) {
+      const task = byId.get(id)
+      if (task) toWrite.push(task)
     }
-    await atomicWriteFile(join(recordsDir, 'index.json'), `${JSON.stringify(index, null, 2)}\n`)
+
+    try {
+      await Promise.all(toWrite.map((task) => atomicWriteFile(join(recordsDir, `${task.id}.json`), `${JSON.stringify(task, null, 2)}\n`)))
+      if (writeIndex) {
+        const index: WorkerIndex = {
+          schemaVersion: 2,
+          activeIds: this.tasks.map((task) => task.id),
+          archivedIds: this.archivedTasks.map((task) => task.id),
+        }
+        await atomicWriteFile(join(recordsDir, 'index.json'), `${JSON.stringify(index, null, 2)}\n`)
+      }
+    } catch (error) {
+      // Restore dirty state so a subsequent save retries failed writes
+      for (const id of dirtyIds) this.dirtyTaskIds.add(id)
+      if (writeIndex) this.dirtyIndex = true
+      throw error
+    }
   }
 }

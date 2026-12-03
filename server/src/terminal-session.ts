@@ -1,5 +1,20 @@
+import { execFile } from 'node:child_process'
 import pty from '@homebridge/node-pty-prebuilt-multiarch'
 import type { WebSocket } from 'ws'
+
+function safeTerminatePty(proc: any): void {
+  if (!proc) return
+  if (process.platform === 'win32') {
+    const pid = typeof proc.pid === 'number' ? proc.pid : 0
+    if (pid > 0) {
+      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
+      return
+    }
+  }
+  try {
+    proc.kill()
+  } catch {}
+}
 
 export class NativeTerminalSession {
   private ptyProcess: any = null
@@ -72,16 +87,13 @@ export class NativeTerminalSession {
               proc.resize(Math.max(10, Math.min(300, message.cols)), Math.max(5, Math.min(100, message.rows)))
             } catch {}
           } else if (message.type === 'close') {
-            proc.kill()
+            this.stop()
           }
         } catch {}
       })
 
       browser.on('close', () => {
-        if (this.ptyProcess) {
-          try { this.ptyProcess.kill() } catch {}
-          this.ptyProcess = null
-        }
+        this.stop()
       })
 
       // Send initial ready signal
@@ -94,5 +106,12 @@ export class NativeTerminalSession {
         browser.send(JSON.stringify({ type: 'error', message }))
       }
     }
+  }
+
+  stop(): void {
+    const proc = this.ptyProcess
+    if (!proc) return
+    this.ptyProcess = null
+    safeTerminatePty(proc)
   }
 }

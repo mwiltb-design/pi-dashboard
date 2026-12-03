@@ -49,6 +49,7 @@ export function WorkerConsole({ providerId, providerName, mode, onClose, onStatu
 
     const socket = new WebSocket(socketUrl(providerId, mode))
     let ready = false
+    let disposed = false
     let linkBuffer = ''
 
     const sendResize = () => {
@@ -103,19 +104,24 @@ export function WorkerConsole({ providerId, providerName, mode, onClose, onStatu
     })
 
     socket.addEventListener('error', () => {
-      setError(`Unable to connect to ${providerName} console service`)
+      if (!disposed) {
+        setError(`Unable to connect to ${providerName} console service`)
+      }
     })
 
     socket.addEventListener('close', (event) => {
       ready = false
-      terminal.options.disableStdin = true
-      if (event.code !== 1000 && !event.wasClean) {
-        setError(event.reason || `${providerName} console closed.`)
+      if (!disposed) {
+        terminal.options.disableStdin = true
+        if (event.code !== 1000 && !event.wasClean) {
+          setError(event.reason || `${providerName} console closed.`)
+        }
+        onStatusChangeRef.current()
       }
-      onStatusChangeRef.current()
     })
 
     return () => {
+      disposed = true
       observer.disconnect()
       input.dispose()
       if (socket.readyState === WebSocket.OPEN) {
@@ -123,6 +129,7 @@ export function WorkerConsole({ providerId, providerName, mode, onClose, onStatu
       }
       socket.close()
       terminal.dispose()
+      onStatusChangeRef.current()
     }
   }, [providerId, providerName, mode])
 
