@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useFiles, type GitFileState } from '../hooks/useFiles'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useFiles, type FileEntry, type GitFileState } from '../hooks/useFiles'
 import { useMemoryBank } from '../hooks/useMemoryBank'
 import { Chip, Panel } from './Panel'
 import { ImageViewer } from './ImageViewer'
@@ -43,9 +43,122 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
   const [creating, setCreating] = useState(false)
   const uploadInput = useRef<HTMLInputElement>(null)
   const cameraInput = useRef<HTMLInputElement>(null)
+  const browserRef = useRef<HTMLDivElement>(null)
   const [newName, setNewName] = useState('')
   const [memoryDraft, setMemoryDraft] = useState('')
   const [memoryMode, setMemoryMode] = useState<'rendered' | 'source' | 'edit'>('rendered')
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('foci.files.sidebarWidth'))
+      return Number.isFinite(saved) && saved >= 180 && saved <= 620 ? saved : 280
+    } catch {
+      return 280
+    }
+  })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('foci.files.sidebarCollapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [resizing, setResizing] = useState(false)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('foci.files.sidebarWidth', String(sidebarWidth))
+    } catch {}
+  }, [sidebarWidth])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('foci.files.sidebarCollapsed', String(sidebarCollapsed))
+    } catch {}
+  }, [sidebarCollapsed])
+
+  function startResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return
+    event.preventDefault()
+    setResizing(true)
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const rect = browserRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const next = moveEvent.clientX - rect.left
+      if (next < 110) {
+        setSidebarCollapsed(true)
+        return
+      }
+      const maxWidth = Math.max(260, Math.min(620, rect.width - 260))
+      const clamped = Math.round(Math.max(180, Math.min(maxWidth, next)))
+      setSidebarCollapsed(false)
+      setSidebarWidth(clamped)
+    }
+
+    const onUp = () => {
+      setResizing(false)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const hasExpandedDirs = Object.values(files.expandedDirs).some(Boolean)
+  const visibleBreadcrumbs = files.breadcrumbs.length > 3
+    ? [
+        files.breadcrumbs[0],
+        { label: '…', path: files.breadcrumbs[files.breadcrumbs.length - 3].path, isEllipsis: true },
+        ...files.breadcrumbs.slice(-2),
+      ]
+    : files.breadcrumbs
+  const fullBreadcrumbPath = files.breadcrumbs.map((b) => b.label).join(' / ')
+
+  function renderTreeNodes(dirPath: string, depth: number): ReactNode {
+    const items: FileEntry[] = files.treeEntries[dirPath] ?? []
+    if (!items.length) {
+      if (files.loadingDirs[dirPath]) {
+        return <div className="file-tree-status" style={{ paddingLeft: `${12 + depth * 14}px` }}>Loading…</div>
+      }
+      if (depth > 0) {
+        return <div className="file-tree-status" style={{ paddingLeft: `${12 + depth * 14}px` }}>Empty folder</div>
+      }
+      return null
+    }
+    return items.map((entry) => {
+      const isDir = entry.type === 'directory'
+      const isExpanded = isDir && Boolean(files.expandedDirs[entry.path])
+      const isLoadingDir = isDir && Boolean(files.loadingDirs[entry.path])
+      const isSelected = !memory.activeTier && (isDir ? files.path === entry.path : files.selectedPath === entry.path)
+
+      return (
+        <div className="file-tree-node" key={entry.path}>
+          <button
+            className={`file-row ${isSelected ? 'is-selected' : ''} ${isDir ? 'file-row--directory' : ''}`}
+            type="button"
+            style={{ paddingLeft: `${8 + depth * 14}px` }}
+            title={entry.path}
+            onClick={() => handleSelectProjectFile(entry)}
+          >
+            <span className={`file-row__icon file-row__icon--${entry.type}`}>
+              {isDir ? (isLoadingDir ? '…' : isExpanded ? '▾' : '▸') : '·'}
+            </span>
+            <span className="file-row__name">{entry.name}</span>
+            {entry.gitState && <span className={`git-badge git-badge--${entry.gitState}`}>{stateLabels[entry.gitState]}</span>}
+            {!isDir && <span className="file-row__size">{formatBytes(entry.size)}</span>}
+          </button>
+          {isExpanded && (
+            <div className="file-tree-children" role="group">
+              {renderTreeNodes(entry.path, depth + 1)}
+            </div>
+          )}
+        </div>
+      )
+    })
+  }
   const selectedChange = files.gitStatus?.entries.find((entry) => entry.path === files.selectedPath)
   const changeCount = files.gitStatus?.entries.length ?? 0
   const isMarkdown = files.preview?.language === 'markdown'
@@ -126,8 +239,12 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
         {files.error && <div className="connection-banner">{files.error}</div>}
 
         <div className="file-browser-container">
-          <div className="file-browser">
-            <section className="file-navigation" aria-label="Project files">
+          <div
+            ref={browserRef}
+            className={`file-browser ${sidebarCollapsed ? 'file-browser--collapsed' : ''} ${resizing ? 'file-browser--resizing' : ''}`}
+            style={{ '--file-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
+          >
+            <section className="file-navigation" aria-label="Project files" aria-hidden={sidebarCollapsed}>
               {/* 🧠 Dedicated 3-Tier Memory Bank Bar */}
               <div style={{ background: 'var(--panel-2)', padding: '10px', borderRadius: '8px', marginBottom: '12px', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
@@ -248,16 +365,44 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                   <div><button className="button button--primary" type="submit" disabled={!newName.trim() || files.saving}>Create</button><button className="button button--quiet" type="button" onClick={() => { setCreating(false); setNewName('') }}>Cancel</button></div>
                 </form>
               )}
-              <nav className="file-breadcrumbs" aria-label="File path">
-                {files.breadcrumbs.map((crumb, index) => (
-                  <span key={crumb.path || 'root'}>
-                    {index > 0 && ' / '}
-                    <button type="button" onClick={() => { memory.clearActiveTier(); files.setPath(crumb.path) }}>{crumb.label}</button>
-                  </span>
-                ))}
-              </nav>
+              <div className="file-breadcrumbs-bar">
+                <nav className="file-breadcrumbs" aria-label="File path" title={fullBreadcrumbPath}>
+                  {visibleBreadcrumbs.map((crumb, index) => (
+                    <span className="file-breadcrumbs__segment" key={`${crumb.path || 'root'}-${index}`}>
+                      {index > 0 && <span className="file-breadcrumbs__sep">/</span>}
+                      <button
+                        type="button"
+                        title={crumb.path || 'project root'}
+                        onClick={() => { memory.clearActiveTier(); files.setPath(crumb.path) }}
+                      >
+                        {crumb.label}
+                      </button>
+                    </span>
+                  ))}
+                </nav>
+                <div className="file-breadcrumbs-actions">
+                  {hasExpandedDirs && (
+                    <button
+                      type="button"
+                      className="file-icon-btn"
+                      title="Collapse all folders"
+                      onClick={files.collapseAllDirs}
+                    >
+                      ⊟
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="file-icon-btn file-sidebar-toggle-desktop"
+                    title="Hide file tree"
+                    onClick={() => setSidebarCollapsed(true)}
+                  >
+                    ‹
+                  </button>
+                </div>
+              </div>
 
-              <div className="file-list">
+              <div className="file-list" role="tree" aria-label="Workspace file tree">
                 {files.query.trim().length >= 2 ? (
                   <>
                     {files.searchResults.length === 0 && <div className="file-empty">No matching files yet.</div>}
@@ -270,26 +415,42 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                   </>
                 ) : (
                   <>
-                    {files.loading && <div className="file-empty">Loading files…</div>}
-                    {!files.loading && files.entries.map((entry) => (
-                      <button className={`file-row ${!memory.activeTier && files.selectedPath === entry.path ? 'is-selected' : ''}`} type="button" key={entry.path} onClick={() => handleSelectProjectFile(entry)}>
-                        <span className={`file-row__icon file-row__icon--${entry.type}`}>{entry.type === 'directory' ? '▸' : '·'}</span>
-                        <span className="file-row__name">{entry.name}</span>
-                        {entry.gitState && <span className={`git-badge git-badge--${entry.gitState}`}>{stateLabels[entry.gitState]}</span>}
-                        {entry.type === 'file' && <span className="file-row__size">{formatBytes(entry.size)}</span>}
-                      </button>
-                    ))}
+                    {files.loading && !files.treeEntries[''] && <div className="file-empty">Loading files…</div>}
+                    {renderTreeNodes('', 0)}
                   </>
                 )}
               </div>
             </section>
+
+            <div
+              className="file-splitter"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize file tree"
+              title="Drag to resize file tree (double-click to reset, drag left to collapse)"
+              onPointerDown={startResize}
+              onDoubleClick={() => {
+                setSidebarCollapsed(false)
+                setSidebarWidth(280)
+              }}
+            />
 
             <section className="file-preview-pane" aria-label="File preview">
               {/* Memory Bank Mode Header */}
               {memory.activeTier && memory.memoryData ? (
                 <>
                   <header className="file-preview-head">
-                    <div>
+                    {sidebarCollapsed && (
+                      <button
+                        type="button"
+                        className="button button--quiet file-expand-sidebar-btn"
+                        title="Show file tree"
+                        onClick={() => setSidebarCollapsed(false)}
+                      >
+                        ☰ Files
+                      </button>
+                    )}
+                    <div className="file-preview-head__title">
                       <span className="eyebrow" style={{ color: 'var(--accent)' }}>🧠 Memory Bank · {memory.memoryData.badge}</span>
                       <h2 title={memory.memoryData.path}>{memory.memoryData.title}</h2>
                       <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>{memory.memoryData.description} <em>({memory.memoryData.rule})</em></p>
@@ -319,7 +480,17 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                 /* Standard Project File Mode */
                 <>
                   <header className="file-preview-head">
-                    <div>
+                    {sidebarCollapsed && (
+                      <button
+                        type="button"
+                        className="button button--quiet file-expand-sidebar-btn"
+                        title="Show file tree"
+                        onClick={() => setSidebarCollapsed(false)}
+                      >
+                        ☰ Files
+                      </button>
+                    )}
+                    <div className="file-preview-head__title">
                       <span className="eyebrow">{files.mode === 'diff' ? 'Git diff' : isPdf ? 'PDF preview' : isImage ? 'Image viewer' : files.mode === 'edit' ? 'File editor' : files.mode === 'rendered' ? 'Rendered Markdown' : 'Source'}</span>
                       <h2 title={files.selectedPath}>{files.selectedPath ?? 'Select a file or choose a Memory tier'}</h2>
                     </div>

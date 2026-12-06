@@ -464,15 +464,29 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .file-capability-note { padding: 8px 11px; margin-bottom: 10px; color: var(--muted); background: #141a21; border: 1px solid var(--line); border-radius: 8px; font-size: 11px; }
 .file-capability-note code { color: var(--blue); font-family: 'JetBrains Mono', monospace; }
 .file-browser-container { display: flex; flex-direction: column; gap: 14px; }
-.file-browser { display: grid; grid-template-columns: minmax(250px, 320px) 1fr; min-height: 960px; overflow: hidden; background: #11171d; border: 1px solid var(--line); border-radius: 11px; }
-.file-navigation { min-width: 0; padding: 12px; border-right: 1px solid var(--line); }
+.file-browser { display: grid; grid-template-columns: var(--file-sidebar-width, 280px) 6px minmax(0, 1fr); min-height: 960px; overflow: hidden; background: #11171d; border: 1px solid var(--line); border-radius: 11px; }
+.file-browser--collapsed { grid-template-columns: 0px 0px minmax(0, 1fr); }
+.file-browser--collapsed .file-navigation, .file-browser--collapsed .file-splitter { display: none; }
+.file-browser--resizing { user-select: none; cursor: col-resize; }
+.file-browser--resizing .file-preview-pane { pointer-events: none; }
+.file-splitter { width: 6px; cursor: col-resize; background: transparent; border-right: 1px solid var(--line); transition: background 0.15s ease; touch-action: none; }
+.file-splitter:hover, .file-browser--resizing .file-splitter { background: rgba(99, 230, 190, 0.28); border-right-color: var(--accent); }
+.file-navigation { min-width: 0; padding: 12px; display: flex; flex-direction: column; overflow: hidden; }
 .file-search input { width: 100%; padding: 10px 11px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 8px; }
 .new-file-form { display: flex; flex-direction: column; gap: 7px; padding: 9px; margin-top: 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
 .new-file-form span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .new-file-form input { min-width: 0; padding: 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; font: 11px 'JetBrains Mono', monospace; }
 .new-file-form > div { display: flex; gap: 6px; }
 .new-file-form .button { padding: 6px 8px; font-size: 10px; }
-.file-breadcrumbs { min-height: 34px; padding: 10px 2px 7px; overflow: hidden; color: var(--muted); font: 10px 'JetBrains Mono', monospace; text-overflow: ellipsis; white-space: nowrap; }
+.file-breadcrumbs-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 34px; padding: 8px 2px 6px; }
+.file-breadcrumbs { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font: 10px 'JetBrains Mono', monospace; text-overflow: ellipsis; white-space: nowrap; }
+.file-breadcrumbs__sep { margin: 0 3px; opacity: 0.6; }
+.file-breadcrumbs-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.file-icon-btn { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 12px; line-height: 1; cursor: pointer; }
+.file-icon-btn:hover { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+.file-tree-node { display: flex; flex-direction: column; }
+.file-tree-children { display: flex; flex-direction: column; gap: 2px; }
+.file-tree-status { padding: 4px 8px; color: var(--muted); font: 10px 'JetBrains Mono', monospace; font-style: italic; }
 .file-breadcrumbs button { padding: 0; color: var(--muted); background: none; border: 0; cursor: pointer; }
 .file-breadcrumbs button:hover { color: var(--accent); }
 .file-list { display: flex; flex-direction: column; gap: 3px; max-height: 960px; overflow-y: auto; }
@@ -492,8 +506,10 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .search-result span, .search-result em { overflow: hidden; color: var(--muted); font-size: 10px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
 .file-preview-pane { display: flex; flex-direction: column; min-width: 0; background: #0d1217; }
 .file-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 61px; padding: 11px 13px; border-bottom: 1px solid var(--line); }
-.file-preview-head h2 { max-width: 640px; margin: 0; overflow: hidden; font: 12px 'JetBrains Mono', monospace; text-overflow: ellipsis; white-space: nowrap; }
-.file-mode-toggle { display: flex; padding: 3px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; }
+.file-preview-head__title { flex: 1; min-width: 0; }
+.file-expand-sidebar-btn { flex-shrink: 0; padding: 5px 9px; font-size: 11px; white-space: nowrap; }
+.file-preview-head h2 { margin: 0; font: 12px/1.35 'JetBrains Mono', monospace; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.file-mode-toggle { display: flex; flex-shrink: 0; padding: 3px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; }
 .file-mode-toggle button { padding: 5px 8px; color: var(--muted); background: transparent; border: 0; border-radius: 5px; font-size: 10px; cursor: pointer; }
 .file-mode-toggle button.is-active { color: var(--text); background: var(--panel-2); }
 .file-mode-toggle button:disabled { opacity: .4; cursor: not-allowed; }
@@ -1236,7 +1252,9 @@ button:disabled { cursor: not-allowed; opacity: .58; }
   .skill-review-dialog .skill-review-files, .skill-review-dialog .skill-review-content { min-height: 0; max-height: 240px; }
   .skill-review-files { grid-template-columns: 1fr; }
   .skill-review-actions { display: grid; grid-template-columns: 1fr; padding: 12px 15px; }
-  .file-browser { grid-template-columns: 1fr; }
+  .file-browser, .file-browser--collapsed { grid-template-columns: 1fr; }
+  .file-browser--collapsed .file-navigation { display: flex; }
+  .file-splitter, .file-sidebar-toggle-desktop, .file-expand-sidebar-btn { display: none; }
   .files-chat-launcher { right: 12px; bottom: 92px; }
   .files-chat-panel { right: 8px; bottom: 90px; width: calc(100vw - 16px); height: min(520px, calc(100dvh - 106px)); }
   .files-chat-panel--positioned { right: auto; bottom: auto; }

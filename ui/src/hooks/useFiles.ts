@@ -86,7 +86,9 @@ async function mutateJson<T>(url: string, method: 'POST' | 'PUT', body: unknown)
 
 export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   const [path, setPathState] = useState('')
-  const [entries, setEntries] = useState<FileEntry[]>([])
+  const [treeEntries, setTreeEntries] = useState<Record<string, FileEntry[]>>({})
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
+  const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({})
   const [selectedPath, setSelectedPath] = useState<string>()
   const [preview, setPreview] = useState<FilePreview | null>(null)
   const [draft, setDraft] = useState('')
@@ -105,6 +107,9 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   const dirty = mode === 'edit' && preview?.content !== null && draft !== preview?.content
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
+  const expandedDirsRef = useRef(expandedDirs)
+  expandedDirsRef.current = expandedDirs
+  const entries = treeEntries[path] ?? treeEntries[''] ?? []
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -118,18 +123,91 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
+    const dirsToLoad = ['', ...Object.keys(expandedDirsRef.current).filter((dir) => expandedDirsRef.current[dir])]
+    const uniqueDirs = [...new Set(dirsToLoad)]
+
     Promise.all([
-      getJson<ListingResponse>(`/api/files?path=${encodeURIComponent(path)}`, controller.signal),
+      Promise.all(
+        uniqueDirs.map(async (dir) => {
+          try {
+            const listing = await getJson<ListingResponse>(`/api/files?path=${encodeURIComponent(dir)}`, controller.signal)
+            return [dir, listing.entries] as const
+          } catch (err) {
+            if ((err as Error).name === 'AbortError') throw err
+            return [dir, null] as const
+          }
+        }),
+      ),
       getJson<GitStatus>('/api/git/status', controller.signal),
-    ]).then(([listing, status]) => {
-      setEntries(listing.entries)
+    ]).then(([listings, status]) => {
+      setTreeEntries((prev) => {
+        const next = { ...prev }
+        for (const [dir, list] of listings) {
+          if (list !== null) next[dir] = list
+        }
+        return next
+      })
       setGitStatus(status)
       setError('')
     }).catch((reason: unknown) => {
       if ((reason as Error).name !== 'AbortError') setError(reason instanceof Error ? reason.message : 'Unable to load files')
     }).finally(() => setLoading(false))
     return () => controller.abort()
-  }, [path, refreshToken, workspaceRevision])
+  }, [refreshToken, workspaceRevision])
+
+  async function loadDir(dirPath: string): Promise<void> {
+    setLoadingDirs((prev) => ({ ...prev, [dirPath]: true }))
+    try {
+      const listing = await getJson<ListingResponse>(`/api/files?path=${encodeURIComponent(dirPath)}`)
+      setTreeEntries((prev) => ({ ...prev, [dirPath]: listing.entries }))
+      setError('')
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'Unable to load folder')
+    } finally {
+      setLoadingDirs((prev) => {
+        const next = { ...prev }
+        delete next[dirPath]
+        return next
+      })
+    }
+  }
+
+  function expandAncestors(targetDirPath: string) {
+    const segments = targetDirPath.split('/').filter(Boolean)
+    if (!segments.length) return
+    const ancestors: string[] = []
+    for (let i = 0; i < segments.length; i++) {
+      ancestors.push(segments.slice(0, i + 1).join('/'))
+    }
+    setExpandedDirs((prev) => {
+      const next = { ...prev }
+      for (const dir of ancestors) next[dir] = true
+      return next
+    })
+    for (const dir of ancestors) {
+      if (!treeEntries[dir]) void loadDir(dir)
+    }
+  }
+
+  function toggleDir(dirPath: string) {
+    setPathState(dirPath)
+    const isCurrentlyExpanded = Boolean(expandedDirsRef.current[dirPath])
+    if (isCurrentlyExpanded) {
+      setExpandedDirs((prev) => {
+        const next = { ...prev }
+        delete next[dirPath]
+        return next
+      })
+    } else {
+      setExpandedDirs((prev) => ({ ...prev, [dirPath]: true }))
+      void loadDir(dirPath)
+    }
+  }
+
+  function collapseAllDirs() {
+    setExpandedDirs({})
+    setPathState('')
+  }
 
   useEffect(() => {
     if (!selectedPath || mode === 'diff' || dirty) return
@@ -188,6 +266,7 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   function setPath(nextPath: string) {
     if (!allowDiscard()) return
     setPathState(nextPath)
+    if (nextPath) expandAncestors(nextPath)
   }
 
   function setMode(nextMode: FileMode) {
@@ -198,21 +277,26 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   }
 
   function openEntry(entry: FileEntry) {
-    if (!allowDiscard()) return
     if (entry.type === 'directory') {
-      setPathState(entry.path)
+      toggleDir(entry.path)
       setQuery('')
-    } else {
-      setPreview(null)
-      setSelectedPath(entry.path)
-      setModeState('source')
+      return
     }
+    if (!allowDiscard()) return
+    setPreview(null)
+    setSelectedPath(entry.path)
+    const parentDir = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : ''
+    setPathState(parentDir)
+    setModeState('source')
   }
 
   function selectChangedFile(filePath: string) {
     if (!allowDiscard()) return
     setDiff('')
     setSelectedPath(filePath)
+    const parentDir = filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : ''
+    setPathState(parentDir)
+    if (parentDir) expandAncestors(parentDir)
     setModeState('diff')
   }
 
@@ -220,7 +304,9 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     if (!allowDiscard()) return
     setPreview(null)
     setSelectedPath(result.path)
-    setPathState(result.path.includes('/') ? result.path.slice(0, result.path.lastIndexOf('/')) : '')
+    const parentDir = result.path.includes('/') ? result.path.slice(0, result.path.lastIndexOf('/')) : ''
+    setPathState(parentDir)
+    if (parentDir) expandAncestors(parentDir)
     setModeState('source')
     setQuery('')
   }
@@ -264,6 +350,7 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
       }
       if (!dirtyRef.current) {
         setPathState('uploaded')
+        expandAncestors('uploaded')
         setSelectedPath(lastPath)
         setPreview(null)
         setModeState('source')
@@ -287,6 +374,7 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     setNotice('')
     try {
       const result = await mutateJson<FileWriteResult>('/api/files', 'POST', { path: filePath, content: '' })
+      if (path) expandAncestors(path)
       setSelectedPath(result.file.path)
       setPreview(result.file)
       setDraft('')
@@ -310,7 +398,8 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
   }
 
   return {
-    path, setPath, entries, selectedPath, preview, draft, setDraft, dirty, saving, uploading, diff, diffTruncated, mode, setMode, gitStatus,
+    path, setPath, entries, treeEntries, expandedDirs, loadingDirs, toggleDir, collapseAllDirs,
+    selectedPath, preview, draft, setDraft, dirty, saving, uploading, diff, diffTruncated, mode, setMode, gitStatus,
     query, setQuery, searchResults, loading, error, notice, breadcrumbs, openEntry, selectChangedFile, selectSearchResult,
     editingEnabled, canEdit: editingEnabled && Boolean(preview?.revision) && !preview?.binary && !preview?.truncated,
     save, createFile, uploadFiles, refresh,
