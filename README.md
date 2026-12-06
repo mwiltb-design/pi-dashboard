@@ -37,21 +37,21 @@ The Workers screen provides structured, autonomous multi-step plan execution and
 - **Task Prompt Inspection:** Click into any planned task to inspect the exact prompt planned for the model prior to execution, or review completed output.
 - **Dynamic CLI & Model Picker:** Each task has an interactive dropdown allowing you to switch the worker CLI and specific model even while another task is running.
 - **Isolated Worker Sessions:** SubPi sessions are stored exclusively in worker sessions, keeping your primary Pi chat history uncluttered.
-- **Durable Supervisor:** One lightweight supervisor owns each project data directory. It queues work, stores tasks durably, survives backend reconnection, and safely marks interrupted work.
+- **Durable Supervisor & Resilient Recovery:** One lightweight supervisor owns each project data directory. It uses O(1) dirty-record persistence, deduplicates submissions by `submissionId`, recovers task IDs safely if a request times out, distinguishes request timeouts from genuine worker runtime limits, and accurately reports cleanup outcomes.
 - **Floating Chat Integration:** Talk with Pi directly from the Workers screen to discuss plan steps, request adjustments, or review outputs without leaving the board.
 
 See [Worker supervisor operations](./docs/worker-supervisor.md) for storage, recovery, continuation, change-tracking limits, and troubleshooting.
 
 ## Install or run on Windows
 
-The latest prerelease is **1.0.0-alpha.4**. Download the Windows installer from the [GitHub release page](https://github.com/mwiltb-design/foci-restart-Nov/releases), or build it from source using the steps below:
+The latest prerelease is **1.0.0-alpha.4**. Download the Windows installer from the [GitHub release page](https://github.com/mwiltb-design/pi-dashboard/releases), or build it from source using the steps below:
 
 1. Install [Node.js 20 or newer](https://nodejs.org/) and [Git](https://git-scm.com/).
 2. In PowerShell, run:
 
    ```powershell
-   git clone https://github.com/mwiltb-design/foci-restart-Nov.git
-   cd foci-restart-Nov
+   git clone https://github.com/mwiltb-design/pi-dashboard.git
+   cd pi-dashboard
    npm install
    npm run dist:windows
    ```
@@ -68,7 +68,7 @@ The current version is **1.0.0-alpha.4**. Recent upgrades:
 
 | Version | Upgrade |
 | --- | --- |
-| `1.0.0-alpha.4` (Latest) | Interactive Plan Graph with prompt inspector and dynamic CLI/model picker; built-in Image Viewer with mobile Tailscale auth; mobile camera & file uploader; expanded 960px workspace window; floating chat pipeline across Files and Workers tabs; SubPi session isolation; auto-detecting Tailnet hostname. |
+| `1.0.0-alpha.4` (Latest) | Interactive Plan Graph with prompt inspector and dynamic CLI/model picker; built-in Image Viewer with mobile Tailscale auth; mobile camera & file uploader; expanded 960px workspace window; floating chat pipeline across Files and Workers tabs; SubPi session isolation; auto-detecting Tailnet hostname; O(1) worker persistence with `submissionId` timeout recovery and accurate cleanup diagnostics; Windows ConPTY crash fix when closing Manage CLI / Terminal consoles. |
 | `1.0.0-alpha.3` | First-pass Foci Dashboard rebrand with updated UI branding, docs, launcher copy, and Foci logo/favicon assets. |
 | `1.0.0-alpha.2` | Files-tab uploads, collision-safe `uploaded/` storage, and inline PDF viewing. |
 | `1.0.0-alpha.1` | Initial desktop alpha and durable multi-provider worker supervision. |

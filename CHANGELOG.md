@@ -13,6 +13,10 @@ This file records user-facing Foci Dashboard upgrades. Versions follow [Semantic
 - **SubPi Session Isolation**: Dedicated worker session recording for SubPi to keep the primary Pi chat session history uncluttered.
 - **Tailscale Host Auto-Detection**: Auto-detects local machine tailnet hostname and displays the ready-to-copy `tailscale serve` command.
 
+### Fixed
+- **Worker Timeout & Lost Task ID Recovery**: Replaced full-directory task rewrites with O(1) dirty-record persistence, added `GET /internal/workers/tasks/by-submission/:submissionId` lookup with retry recovery, raised extension response cap to 512 KB, surfaced structured `submission_uncertain` / `worker_runtime_timeout` / `caller_cancelled` diagnostics, and fixed false `"cleanup reported an error"` on clean worker runtime timeouts.
+- **Manage CLI & Terminal Windows Freeze**: Fixed a Windows ConPTY double-kill crash in `WorkerConsoleSession`, `NativeTerminalSession`, and `ProviderLoginSession` by using idempotent teardown with `taskkill.exe /T /F` on Windows.
+
 ## [1.0.0-alpha.4] - 2026-09-19
 
 ### Added
