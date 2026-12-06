@@ -397,6 +397,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .chat-empty h2 { margin: 5px 0; color: var(--text); font-size: 17px; }
 .chat-empty p { max-width: 430px; margin: 4px 0; font-size: 13px; line-height: 1.6; }
 .message { max-width: 82%; font-size: 13px; line-height: 1.55; }
+.message__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.message__header small { margin-bottom: 0; }
 .message small { display: block; margin-bottom: 5px; color: var(--muted); font: 11px 'JetBrains Mono', monospace; }
 .message--assistant { padding-left: 12px; border-left: 2px solid var(--accent); }
 .message--user { align-self: flex-end; padding: 11px 13px; background: #24463f; border-radius: 13px 13px 3px 13px; }
@@ -407,6 +409,22 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .markdown pre, .markdown code { font-family: 'JetBrains Mono', monospace; }
 .markdown :not(pre) > code { padding: 2px 5px; color: #b8c6d9; background: var(--field); border-radius: 4px; font-size: .9em; }
 .markdown pre { padding: 12px; overflow-x: auto; background: var(--field); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.chat-block { margin: 10px 0; overflow: hidden; background: var(--field); border: 1px solid var(--line); border-radius: 9px; }
+.chat-block--prompt { border-color: rgba(99, 230, 190, 0.45); background: #0e1718; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+.chat-block__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: rgba(255, 255, 255, 0.03); border-bottom: 1px solid var(--line); }
+.chat-block--prompt .chat-block__header { background: rgba(99, 230, 190, 0.1); border-bottom-color: rgba(99, 230, 190, 0.25); }
+.chat-block__label { color: var(--muted); font: 10px 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.4px; }
+.chat-block--prompt .chat-block__label { color: var(--accent); font-weight: 700; }
+.markdown .chat-block__pre { margin: 0; padding: 12px; border: 0; border-radius: 0; background: transparent; font-size: 12px; }
+.markdown .chat-block__pre--prompt { font-family: inherit; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); }
+.markdown .chat-block__pre--prompt code { font-family: inherit; white-space: pre-wrap; }
+.chat-copy-btn { padding: 3px 9px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; font: 10px 'JetBrains Mono', monospace; cursor: pointer; transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease; }
+.chat-copy-btn:hover { color: var(--text); border-color: var(--accent); }
+.chat-copy-btn--primary { color: #07120e; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.chat-copy-btn--primary:hover { color: #07120e; filter: brightness(1.08); }
+.chat-copy-btn--quiet { padding: 2px 7px; background: transparent; border-color: transparent; opacity: 0.72; }
+.chat-copy-btn--quiet:hover { opacity: 1; background: var(--panel-2); border-color: var(--line); }
+.chat-copy-btn.is-copied { color: #07120e; background: var(--accent); border-color: var(--accent); opacity: 1; }
 .markdown a { color: var(--blue); }
 .thinking { margin: 0 0 9px; color: var(--muted); font-size: 12px; }
 .thinking summary { cursor: pointer; font: 11px 'JetBrains Mono', monospace; }

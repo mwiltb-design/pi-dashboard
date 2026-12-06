@@ -27,3 +27,4 @@ These docs are reference material. Do not load them all by default. Read only th
 3. When changing source, verify the current implementation after reading the reference.
 4. Keep user-facing explanations simple and name the concrete file or setting involved.
 5. Never expose `.env` secrets, auth tokens, Pi credentials, session files, or private memory contents while explaining Dashboard behavior.
+6. Whenever the user asks you to draft or write up a prompt they can copy from chat, wrap the prompt in a fenced ```` ```prompt ```` block so Foci Dashboard renders it as a dedicated **Copy Prompt** card with a one-click copy button.
