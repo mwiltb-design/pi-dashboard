@@ -465,7 +465,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .file-capability-note code { color: var(--blue); font-family: 'JetBrains Mono', monospace; }
 .file-browser-container { display: flex; flex-direction: column; gap: 14px; }
 .file-browser { display: grid; grid-template-columns: var(--file-sidebar-width, 280px) 6px minmax(0, 1fr); min-height: 960px; overflow: hidden; background: #11171d; border: 1px solid var(--line); border-radius: 11px; }
-.file-browser--collapsed { grid-template-columns: 0px 0px minmax(0, 1fr); }
+.file-browser--collapsed { grid-template-columns: minmax(0, 1fr); }
 .file-browser--collapsed .file-navigation, .file-browser--collapsed .file-splitter { display: none; }
 .file-browser--resizing { user-select: none; cursor: col-resize; }
 .file-browser--resizing .file-preview-pane { pointer-events: none; }
