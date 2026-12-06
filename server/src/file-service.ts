@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, relative, resolve, sep } from 'node:path'
 import { Transform, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -236,14 +236,95 @@ export class FileService {
     })
   }
 
-  async upload(nameInput: string, input: Readable): Promise<FileUploadResult> {
+  async createDirectory(path: string): Promise<{ path: string; name: string }> {
+    return this.mutate(async () => {
+      const safePath = this.validateRelative(path)
+      if (!safePath) throw new FileAccessError('Choose a folder name')
+      const name = basename(safePath)
+      if (/[\x00-\x1f<>:"|?*]/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) {
+        throw new FileAccessError('Invalid folder name')
+      }
+      const parentPath = dirname(safePath) === '.' ? '' : dirname(safePath)
+      const parent = await this.existingPath(parentPath)
+      if (!(await stat(parent)).isDirectory()) throw new FileAccessError('Parent path is not a directory')
+      const absolute = resolve(parent, name)
+      try {
+        await mkdir(absolute)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new FileAccessError('A file or folder with that name already exists', 409)
+        throw error
+      }
+      return { path: safePath, name }
+    })
+  }
+
+  async renamePath(fromInput: string, toInput: string): Promise<{ from: string; to: string; type: 'file' | 'directory' }> {
+    return this.mutate(async () => {
+      const fromPath = this.validateRelative(fromInput)
+      const toPath = this.validateRelative(toInput)
+      if (!fromPath || !toPath) throw new FileAccessError('Both source and destination paths are required')
+      if (fromPath === toPath) throw new FileAccessError('New name is the same as the current name')
+      if (toPath.startsWith(`${fromPath}/`)) throw new FileAccessError('Cannot move a folder inside itself', 400)
+
+      const newName = basename(toPath)
+      if (/[\x00-\x1f<>:"|?*]/.test(newName) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(newName)) {
+        throw new FileAccessError('Invalid name')
+      }
+
+      const sourceAbs = await this.existingPath(fromPath)
+      const sourceInfo = await lstat(sourceAbs)
+      if (sourceInfo.isSymbolicLink()) throw new FileAccessError('Symlinks cannot be renamed in the dashboard', 403)
+      const kind: 'file' | 'directory' = sourceInfo.isDirectory() ? 'directory' : 'file'
+
+      const toParentPath = dirname(toPath) === '.' ? '' : dirname(toPath)
+      const toParentAbs = await this.existingPath(toParentPath)
+      if (!(await stat(toParentAbs)).isDirectory()) throw new FileAccessError('Destination folder does not exist')
+
+      const targetAbs = resolve(toParentAbs, newName)
+      if (fromPath.toLowerCase() !== toPath.toLowerCase()) {
+        try {
+          await lstat(targetAbs)
+          throw new FileAccessError('A file or folder with that name already exists', 409)
+        } catch (error) {
+          if (error instanceof FileAccessError) throw error
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+
+      await rename(sourceAbs, targetAbs)
+      return { from: fromPath, to: toPath, type: kind }
+    })
+  }
+
+  async deletePath(pathInput: string): Promise<{ path: string; type: 'file' | 'directory' }> {
+    return this.mutate(async () => {
+      const safePath = this.validateRelative(pathInput)
+      if (!safePath) throw new FileAccessError('Cannot delete the workspace root', 403)
+      const absolute = await this.existingPath(safePath)
+      const info = await lstat(absolute)
+      if (info.isSymbolicLink()) throw new FileAccessError('Symlinks cannot be deleted in the dashboard', 403)
+      const kind: 'file' | 'directory' = info.isDirectory() ? 'directory' : 'file'
+      await rm(absolute, { recursive: true, force: false })
+      return { path: safePath, type: kind }
+    })
+  }
+
+  async upload(nameInput: string, input: Readable, targetDirInput?: string): Promise<FileUploadResult> {
     return this.mutate(async () => {
       const name = this.validateUploadName(nameInput)
-      const uploadRoot = resolve(this.root, 'uploaded')
-      await mkdir(uploadRoot, { recursive: true })
+      const targetDir = targetDirInput !== undefined ? this.validateRelative(targetDirInput) : 'uploaded'
       const canonicalRoot = await realpath(this.root)
+      const uploadRoot = targetDir ? resolve(this.root, targetDir) : this.root
+      if (targetDir === 'uploaded') {
+        await mkdir(uploadRoot, { recursive: true })
+      }
       const canonicalUploadRoot = await realpath(uploadRoot)
-      if (!canonicalUploadRoot.startsWith(`${canonicalRoot}${sep}`)) throw new FileAccessError('Upload folder is outside the workspace', 403)
+      if (canonicalUploadRoot !== canonicalRoot && !canonicalUploadRoot.startsWith(`${canonicalRoot}${sep}`)) {
+        throw new FileAccessError('Upload folder is outside the workspace', 403)
+      }
+      if (!(await stat(canonicalUploadRoot)).isDirectory()) {
+        throw new FileAccessError('Upload target is not a directory')
+      }
 
       const extension = extname(name)
       const stem = name.slice(0, name.length - extension.length)
@@ -274,7 +355,7 @@ export class FileService {
       } finally {
         await unlink(temporary).catch(() => undefined)
       }
-      return { path: `uploaded/${candidate}`, name: candidate, size }
+      return { path: targetDir ? `${targetDir}/${candidate}` : candidate, name: candidate, size }
     })
   }
 

@@ -329,19 +329,27 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     }
   }
 
-  async function uploadFiles(selected: FileList | File[]) {
+  async function uploadFiles(selected: FileList | File[], targetDir?: string) {
     if (!editingEnabled || !allowDiscard()) return false
     const uploadList = Array.from(selected)
     if (!uploadList.length) return false
     setUploading(true)
     setNotice('')
+    const destination = targetDir !== undefined ? targetDir : 'uploaded'
     try {
       let lastPath = ''
       for (const file of uploadList) {
         if (file.size > 25 * 1024 * 1024) throw new Error(`${file.name} exceeds the 25 MB upload limit`)
+        const headers: Record<string, string> = {
+          'content-type': 'application/octet-stream',
+          'x-file-name': encodeURIComponent(file.name),
+        }
+        if (targetDir !== undefined) {
+          headers['x-target-dir'] = encodeURIComponent(targetDir)
+        }
         const response = await apiFetch('/api/files/upload', {
           method: 'POST',
-          headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) },
+          headers,
           body: file,
         })
         const result = await response.json() as FileUploadResult & { error?: string }
@@ -349,14 +357,15 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
         lastPath = result.path
       }
       if (!dirtyRef.current) {
-        setPathState('uploaded')
-        expandAncestors('uploaded')
+        setPathState(destination)
+        if (destination) expandAncestors(destination)
         setSelectedPath(lastPath)
         setPreview(null)
         setModeState('source')
       }
+      const destLabel = destination ? `${destination}/` : 'project root'
       setError('')
-      setNotice(`${uploadList.length} file${uploadList.length === 1 ? '' : 's'} uploaded${dirtyRef.current ? ' to uploaded/; your unsaved edit was left open' : ''}`)
+      setNotice(`${uploadList.length} file${uploadList.length === 1 ? '' : 's'} uploaded to ${destLabel}${dirtyRef.current ? '; your unsaved edit was left open' : ''}`)
       setRefreshToken((value) => value + 1)
       return true
     } catch (reason) {
@@ -367,14 +376,15 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     }
   }
 
-  async function createFile(name: string) {
+  async function createFile(name: string, parentDir?: string) {
     if (!editingEnabled || !allowDiscard()) return false
-    const filePath = path ? `${path}/${name}` : name
+    const baseDir = parentDir !== undefined ? parentDir : path
+    const filePath = baseDir ? `${baseDir}/${name}` : name
     setSaving(true)
     setNotice('')
     try {
       const result = await mutateJson<FileWriteResult>('/api/files', 'POST', { path: filePath, content: '' })
-      if (path) expandAncestors(path)
+      if (baseDir) expandAncestors(baseDir)
       setSelectedPath(result.file.path)
       setPreview(result.file)
       setDraft('')
@@ -385,6 +395,114 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
       return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to create file')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function createFolder(name: string, parentDir?: string) {
+    if (!editingEnabled) return false
+    const baseDir = parentDir !== undefined ? parentDir : path
+    const folderPath = baseDir ? `${baseDir}/${name}` : name
+    setSaving(true)
+    setNotice('')
+    try {
+      const result = await mutateJson<{ path: string; name: string }>('/api/files/mkdir', 'POST', { path: folderPath })
+      expandAncestors(result.path)
+      setPathState(result.path)
+      setNotice(`Folder ${result.name} created`)
+      setError('')
+      setRefreshToken((value) => value + 1)
+      return true
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to create folder')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function renameEntry(fromPath: string, nextName: string) {
+    if (!editingEnabled) return false
+    const cleanName = nextName.trim()
+    if (!cleanName || cleanName.includes('/') || cleanName.includes('\\')) {
+      setError('Enter a valid name without slashes')
+      return false
+    }
+    const parentDir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : ''
+    const toPath = parentDir ? `${parentDir}/${cleanName}` : cleanName
+    if (toPath === fromPath) return true
+    if (selectedPath && (selectedPath === fromPath || selectedPath.startsWith(`${fromPath}/`)) && !allowDiscard()) {
+      return false
+    }
+    setSaving(true)
+    setNotice('')
+    try {
+      const result = await mutateJson<{ from: string; to: string; type: 'file' | 'directory' }>('/api/files/rename', 'POST', { from: fromPath, to: toPath })
+      if (selectedPath === fromPath) {
+        setSelectedPath(result.to)
+      } else if (selectedPath && selectedPath.startsWith(`${fromPath}/`)) {
+        setSelectedPath(`${result.to}${selectedPath.slice(fromPath.length)}`)
+      }
+      if (path === fromPath) {
+        setPathState(result.to)
+      } else if (path.startsWith(`${fromPath}/`)) {
+        setPathState(`${result.to}${path.slice(fromPath.length)}`)
+      }
+      setExpandedDirs((prev) => {
+        const next: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(prev)) {
+          if (k === fromPath) next[result.to] = v
+          else if (k.startsWith(`${fromPath}/`)) next[`${result.to}${k.slice(fromPath.length)}`] = v
+          else next[k] = v
+        }
+        return next
+      })
+      setNotice(`Renamed to ${cleanName}`)
+      setError('')
+      setRefreshToken((value) => value + 1)
+      return true
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to rename')
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteEntry(targetPath: string, type: 'file' | 'directory') {
+    if (!editingEnabled) return false
+    if (selectedPath && (selectedPath === targetPath || selectedPath.startsWith(`${targetPath}/`)) && !allowDiscard()) {
+      return false
+    }
+    setSaving(true)
+    setNotice('')
+    try {
+      const response = await apiFetch(`/api/files?path=${encodeURIComponent(targetPath)}`, { method: 'DELETE' })
+      const body = await response.json() as { error?: string }
+      if (!response.ok) throw new Error(body.error ?? `Unable to delete ${type}`)
+      if (selectedPath === targetPath || (selectedPath && selectedPath.startsWith(`${targetPath}/`))) {
+        setSelectedPath(undefined)
+        setPreview(null)
+        setDraft('')
+      }
+      if (path === targetPath || path.startsWith(`${targetPath}/`)) {
+        setPathState(targetPath.includes('/') ? targetPath.slice(0, targetPath.lastIndexOf('/')) : '')
+      }
+      setExpandedDirs((prev) => {
+        const next: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(prev)) {
+          if (k !== targetPath && !k.startsWith(`${targetPath}/`)) next[k] = v
+        }
+        return next
+      })
+      setNotice(`Deleted ${targetPath}`)
+      setError('')
+      setRefreshToken((value) => value + 1)
+      return true
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : `Unable to delete ${type}`)
       return false
     } finally {
       setSaving(false)
@@ -402,6 +520,6 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     selectedPath, preview, draft, setDraft, dirty, saving, uploading, diff, diffTruncated, mode, setMode, gitStatus,
     query, setQuery, searchResults, loading, error, notice, breadcrumbs, openEntry, selectChangedFile, selectSearchResult,
     editingEnabled, canEdit: editingEnabled && Boolean(preview?.revision) && !preview?.binary && !preview?.truncated,
-    save, createFile, uploadFiles, refresh,
+    save, createFile, createFolder, renameEntry, deleteEntry, uploadFiles, refresh,
   }
 }

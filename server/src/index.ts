@@ -1030,10 +1030,47 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     if (typeof encodedName !== 'string') throw new FileAccessError('Upload filename is required')
     let name: string
     try { name = decodeURIComponent(encodedName) } catch { throw new FileAccessError('Upload filename is invalid') }
-    const result = await files.upload(name, request)
+    let targetDir: string | undefined
+    const encodedTargetDir = request.headers['x-target-dir']
+    if (typeof encodedTargetDir === 'string') {
+      try { targetDir = decodeURIComponent(encodedTargetDir) } catch { throw new FileAccessError('Upload target folder is invalid') }
+    }
+    const result = await files.upload(name, request, targetDir)
     record({ category: 'system', type: 'workspace_file_uploaded', severity: 'info', summary: `Uploaded project file ${result.path}`, sessionId: currentSessionId })
     broadcast({ type: 'workspace_changed' })
     json(response, 201, result)
+    return
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/files/mkdir') {
+    requireFeature('files-editor')
+    const body = await readJsonBody(request, 64 * 1024, (message, status) => new FileAccessError(message, status))
+    if (typeof body.path !== 'string') throw new FileAccessError('Choose a folder name')
+    const result = await files.createDirectory(body.path)
+    record({ category: 'system', type: 'workspace_folder_created', severity: 'info', summary: `Created project folder ${result.path}`, sessionId: currentSessionId })
+    broadcast({ type: 'workspace_changed' })
+    json(response, 201, result)
+    return
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/files/rename') {
+    requireFeature('files-editor')
+    const body = await readJsonBody(request, 64 * 1024, (message, status) => new FileAccessError(message, status))
+    if (typeof body.from !== 'string' || typeof body.to !== 'string') throw new FileAccessError('Source and destination paths are required')
+    const result = await files.renamePath(body.from, body.to)
+    record({ category: 'system', type: 'workspace_file_renamed', severity: 'info', summary: `Renamed ${result.from} to ${result.to}`, sessionId: currentSessionId })
+    broadcast({ type: 'workspace_changed' })
+    json(response, 200, result)
+    return
+  }
+
+  if (request.method === 'DELETE' && url.pathname === '/api/files') {
+    requireFeature('files-editor')
+    const targetPath = url.searchParams.get('path') ?? ''
+    const result = await files.deletePath(targetPath)
+    record({ category: 'system', type: 'workspace_file_deleted', severity: 'info', summary: `Deleted project ${result.type} ${result.path}`, sessionId: currentSessionId })
+    broadcast({ type: 'workspace_changed' })
+    json(response, 200, result)
     return
   }
 

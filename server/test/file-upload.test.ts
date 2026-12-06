@@ -40,3 +40,31 @@ test('returns validated PDFs for inline viewing', async () => {
     await assert.rejects(service.pdf(text.path), /not a valid PDF/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('creates folders, uploads to target folder, renames, and deletes safely', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-file-ops-'))
+  try {
+    const service = new FileService(root)
+    const dir = await service.createDirectory('notes')
+    assert.equal(dir.path, 'notes')
+    await assert.rejects(service.createDirectory('notes'), /already exists/)
+
+    const uploaded = await service.upload('plan.md', Readable.from(['hello']), 'notes')
+    assert.equal(uploaded.path, 'notes/plan.md')
+    assert.equal(await readFile(join(root, 'notes/plan.md'), 'utf8'), 'hello')
+
+    const renamedFile = await service.renamePath('notes/plan.md', 'notes/roadmap.md')
+    assert.equal(renamedFile.to, 'notes/roadmap.md')
+    assert.equal(await readFile(join(root, 'notes/roadmap.md'), 'utf8'), 'hello')
+
+    const renamedDir = await service.renamePath('notes', 'docs')
+    assert.equal(renamedDir.to, 'docs')
+    assert.equal(await readFile(join(root, 'docs/roadmap.md'), 'utf8'), 'hello')
+
+    await assert.rejects(service.deletePath(''), /Cannot delete the workspace root/)
+    await service.deletePath('docs/roadmap.md')
+    await service.deletePath('docs')
+    const rootList = await service.list('')
+    assert.equal(rootList.length, 0)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

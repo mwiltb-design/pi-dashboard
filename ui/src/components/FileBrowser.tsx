@@ -40,7 +40,14 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
 }) {
   const files = useFiles(workspaceRevision, editable)
   const memory = useMemoryBank()
-  const [creating, setCreating] = useState(false)
+  const [createKind, setCreateKind] = useState<'file' | 'folder' | null>(null)
+  const [createParentDir, setCreateParentDir] = useState<string | undefined>(undefined)
+  const [renamingPath, setRenamingPath] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null)
+  const dragDepthRef = useRef(0)
   const uploadInput = useRef<HTMLInputElement>(null)
   const cameraInput = useRef<HTMLInputElement>(null)
   const browserRef = useRef<HTMLDivElement>(null)
@@ -117,6 +124,94 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
     : files.breadcrumbs
   const fullBreadcrumbPath = files.breadcrumbs.map((b) => b.label).join(' / ')
 
+  useEffect(() => {
+    if (!contextMenu) return
+    const close = () => setContextMenu(null)
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setContextMenu(null) }
+    window.addEventListener('click', close)
+    window.addEventListener('contextmenu', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('contextmenu', close)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [contextMenu])
+
+  function openCreateForm(kind: 'file' | 'folder', parentDir?: string) {
+    setCreateKind(kind)
+    setCreateParentDir(parentDir)
+    setNewName('')
+    setRenamingPath(null)
+    setContextMenu(null)
+  }
+
+  function startRename(entry: FileEntry) {
+    setRenamingPath(entry.path)
+    setRenameDraft(entry.name)
+    setCreateKind(null)
+    setContextMenu(null)
+  }
+
+  async function submitRename(event: FormEvent) {
+    event.preventDefault()
+    if (!renamingPath) return
+    const next = renameDraft.trim()
+    if (!next) return
+    if (await files.renameEntry(renamingPath, next)) {
+      setRenamingPath(null)
+      setRenameDraft('')
+    }
+  }
+
+  async function confirmDelete(entry: FileEntry) {
+    setContextMenu(null)
+    const promptText = entry.type === 'directory'
+      ? `Delete folder "${entry.path}" and all files inside it? This cannot be undone.`
+      : `Delete file "${entry.path}"? This cannot be undone.`
+    if (!window.confirm(promptText)) return
+    await files.deleteEntry(entry.path, entry.type)
+  }
+
+  function isFileDrag(event: React.DragEvent): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes('Files')
+  }
+
+  function handleNavDragEnter(event: React.DragEvent) {
+    if (!editable || !isFileDrag(event)) return
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setDragActive(true)
+  }
+
+  function handleNavDragOver(event: React.DragEvent) {
+    if (!editable || !isFileDrag(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  function handleNavDragLeave(event: React.DragEvent) {
+    if (!editable || !isFileDrag(event)) return
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setDragActive(false)
+      setDropTargetDir(null)
+    }
+  }
+
+  async function handleNavDrop(event: React.DragEvent, targetDir?: string) {
+    if (!editable || !isFileDrag(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = 0
+    setDragActive(false)
+    setDropTargetDir(null)
+    const dropped = event.dataTransfer.files
+    if (!dropped?.length) return
+    const destination = targetDir !== undefined ? targetDir : (files.path || 'uploaded')
+    await files.uploadFiles(dropped, destination)
+  }
+
   function renderTreeNodes(dirPath: string, depth: number): ReactNode {
     const items: FileEntry[] = files.treeEntries[dirPath] ?? []
     if (!items.length) {
@@ -133,23 +228,103 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
       const isExpanded = isDir && Boolean(files.expandedDirs[entry.path])
       const isLoadingDir = isDir && Boolean(files.loadingDirs[entry.path])
       const isSelected = !memory.activeTier && (isDir ? files.path === entry.path : files.selectedPath === entry.path)
+      const isRenaming = renamingPath === entry.path
+      const isDropTarget = isDir && dropTargetDir === entry.path
 
       return (
         <div className="file-tree-node" key={entry.path}>
-          <button
-            className={`file-row ${isSelected ? 'is-selected' : ''} ${isDir ? 'file-row--directory' : ''}`}
-            type="button"
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
-            title={entry.path}
-            onClick={() => handleSelectProjectFile(entry)}
-          >
-            <span className={`file-row__icon file-row__icon--${entry.type}`}>
-              {isDir ? (isLoadingDir ? '…' : isExpanded ? '▾' : '▸') : '·'}
-            </span>
-            <span className="file-row__name">{entry.name}</span>
-            {entry.gitState && <span className={`git-badge git-badge--${entry.gitState}`}>{stateLabels[entry.gitState]}</span>}
-            {!isDir && <span className="file-row__size">{formatBytes(entry.size)}</span>}
-          </button>
+          {isRenaming ? (
+            <form
+              className="file-rename-form"
+              style={{ paddingLeft: `${8 + depth * 14}px` }}
+              onSubmit={submitRename}
+            >
+              <input
+                autoFocus
+                value={renameDraft}
+                onChange={(event) => setRenameDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setRenamingPath(null)
+                    setRenameDraft('')
+                  }
+                }}
+                onBlur={() => {
+                  setRenamingPath(null)
+                  setRenameDraft('')
+                }}
+                aria-label={`Rename ${entry.name}`}
+              />
+            </form>
+          ) : (
+            <div
+              className={`file-row-wrap ${isSelected ? 'is-selected' : ''} ${isDropTarget ? 'is-drop-target' : ''}`}
+              onContextMenu={(event) => {
+                if (!editable) return
+                event.preventDefault()
+                event.stopPropagation()
+                setContextMenu({ x: event.clientX, y: event.clientY, entry })
+              }}
+              onDragOver={isDir && editable ? (event) => {
+                if (!isFileDrag(event)) return
+                event.preventDefault()
+                event.stopPropagation()
+                event.dataTransfer.dropEffect = 'copy'
+                if (dropTargetDir !== entry.path) setDropTargetDir(entry.path)
+              } : undefined}
+              onDragLeave={isDir && editable ? (event) => {
+                if (dropTargetDir === entry.path && !event.currentTarget.contains(event.relatedTarget as Node)) {
+                  setDropTargetDir(null)
+                }
+              } : undefined}
+              onDrop={isDir && editable ? (event) => { void handleNavDrop(event, entry.path) } : undefined}
+            >
+              <button
+                className={`file-row ${isSelected ? 'is-selected' : ''} ${isDir ? 'file-row--directory' : ''}`}
+                type="button"
+                style={{ paddingLeft: `${8 + depth * 14}px` }}
+                title={entry.path}
+                onClick={() => handleSelectProjectFile(entry)}
+              >
+                <span className={`file-row__icon file-row__icon--${entry.type}`}>
+                  {isDir ? (isLoadingDir ? '…' : isExpanded ? '▾' : '▸') : '·'}
+                </span>
+                <span className="file-row__name">{entry.name}</span>
+                {entry.gitState && <span className={`git-badge git-badge--${entry.gitState}`}>{stateLabels[entry.gitState]}</span>}
+                {!isDir && <span className="file-row__size">{formatBytes(entry.size)}</span>}
+              </button>
+              {editable && (
+                <div className="file-row-actions">
+                  {isDir && (
+                    <button
+                      type="button"
+                      className="file-row-action"
+                      title={`New file in ${entry.name}`}
+                      onClick={(event) => { event.stopPropagation(); openCreateForm('file', entry.path) }}
+                    >
+                      +
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="file-row-action"
+                    title={`Rename ${entry.name}`}
+                    onClick={(event) => { event.stopPropagation(); startRename(entry) }}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    className="file-row-action file-row-action--danger"
+                    title={`Delete ${entry.name}`}
+                    onClick={(event) => { event.stopPropagation(); void confirmDelete(entry) }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {isExpanded && (
             <div className="file-tree-children" role="group">
               {renderTreeNodes(entry.path, depth + 1)}
@@ -176,13 +351,17 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
     onChatContextChange({ path: files.selectedPath, ...context })
   }
 
-  async function createFile(event: FormEvent) {
+  async function submitCreate(event: FormEvent) {
     event.preventDefault()
     const name = newName.trim()
-    if (!name) return
-    if (await files.createFile(name)) {
+    if (!name || !createKind) return
+    const ok = createKind === 'folder'
+      ? await files.createFolder(name, createParentDir)
+      : await files.createFile(name, createParentDir)
+    if (ok) {
       setNewName('')
-      setCreating(false)
+      setCreateKind(null)
+      setCreateParentDir(undefined)
     }
   }
 
@@ -217,7 +396,8 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
       title="Files, Editor & Memory Bank"
       action={
         <div className="file-panel-actions">
-          {editable && !memory.activeTier && <button className="button button--quiet" type="button" onClick={() => setCreating((value) => !value)}>＋ New file</button>}
+          {editable && !memory.activeTier && <button className="button button--quiet" type="button" onClick={() => createKind === 'file' ? setCreateKind(null) : openCreateForm('file')}>＋ New file</button>}
+          {editable && !memory.activeTier && <button className="button button--quiet" type="button" onClick={() => createKind === 'folder' ? setCreateKind(null) : openCreateForm('folder')}>📁 New folder</button>}
           {editable && !memory.activeTier && <>
             <input ref={cameraInput} className="sr-only" type="file" accept="image/*" capture="environment" onChange={(event) => { if (event.target.files) void files.uploadFiles(event.target.files); event.target.value = '' }} />
             <input ref={uploadInput} className="sr-only" type="file" multiple accept="*/*" onChange={(event) => { if (event.target.files) void files.uploadFiles(event.target.files); event.target.value = '' }} />
@@ -244,7 +424,20 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
             className={`file-browser ${sidebarCollapsed ? 'file-browser--collapsed' : ''} ${resizing ? 'file-browser--resizing' : ''}`}
             style={{ '--file-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
           >
-            <section className="file-navigation" aria-label="Project files" aria-hidden={sidebarCollapsed}>
+            <section
+              className={`file-navigation ${dragActive ? 'file-navigation--drag-active' : ''}`}
+              aria-label="Project files"
+              aria-hidden={sidebarCollapsed}
+              onDragEnter={handleNavDragEnter}
+              onDragOver={handleNavDragOver}
+              onDragLeave={handleNavDragLeave}
+              onDrop={(event) => { void handleNavDrop(event) }}
+            >
+              {dragActive && (
+                <div className="file-drop-banner">
+                  ⇧ Drop files to upload to <strong>{dropTargetDir ?? (files.path || 'uploaded')}/</strong>
+                </div>
+              )}
               {/* 🧠 Dedicated 3-Tier Memory Bank Bar */}
               <div style={{ background: 'var(--panel-2)', padding: '10px', borderRadius: '8px', marginBottom: '12px', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
@@ -358,11 +551,21 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                 <span className="sr-only">Search project files</span>
                 <input value={files.query} onChange={(event) => files.setQuery(event.target.value)} placeholder="Search project files…" />
               </label>
-              {creating && (
-                <form className="new-file-form" onSubmit={createFile}>
-                  <span>New file in <strong>{files.path || 'project root'}</strong></span>
-                  <input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="notes.md" pattern="[^/\\]+" title="Enter a file name, not a folder path" />
-                  <div><button className="button button--primary" type="submit" disabled={!newName.trim() || files.saving}>Create</button><button className="button button--quiet" type="button" onClick={() => { setCreating(false); setNewName('') }}>Cancel</button></div>
+              {createKind && (
+                <form className="new-file-form" onSubmit={submitCreate}>
+                  <span>New {createKind} in <strong>{(createParentDir !== undefined ? createParentDir : files.path) || 'project root'}</strong></span>
+                  <input
+                    autoFocus
+                    value={newName}
+                    onChange={(event) => setNewName(event.target.value)}
+                    placeholder={createKind === 'folder' ? 'components' : 'notes.md'}
+                    pattern="[^/\\]+"
+                    title={`Enter a ${createKind} name, not a path`}
+                  />
+                  <div>
+                    <button className="button button--primary" type="submit" disabled={!newName.trim() || files.saving}>Create</button>
+                    <button className="button button--quiet" type="button" onClick={() => { setCreateKind(null); setCreateParentDir(undefined); setNewName('') }}>Cancel</button>
+                  </div>
                 </form>
               )}
               <div className="file-breadcrumbs-bar">
@@ -568,6 +771,23 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
           </aside>
         </div>
       </div>
+      {contextMenu && (
+        <div
+          className="file-context-menu"
+          role="menu"
+          style={{ left: `${Math.min(contextMenu.x, window.innerWidth - 190)}px`, top: `${Math.min(contextMenu.y, window.innerHeight - 170)}px` }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {contextMenu.entry.type === 'directory' && (
+            <>
+              <button type="button" role="menuitem" onClick={() => openCreateForm('file', contextMenu.entry.path)}>＋ New file here</button>
+              <button type="button" role="menuitem" onClick={() => openCreateForm('folder', contextMenu.entry.path)}>📁 New folder here</button>
+            </>
+          )}
+          <button type="button" role="menuitem" onClick={() => startRename(contextMenu.entry)}>✎ Rename</button>
+          <button type="button" role="menuitem" className="is-danger" onClick={() => void confirmDelete(contextMenu.entry)}>× Delete</button>
+        </div>
+      )}
     </Panel>
   )
 }
