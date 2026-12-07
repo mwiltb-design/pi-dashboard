@@ -4,8 +4,8 @@ if (typeof (workerThreads as any).markAsUncloneable !== 'function') {
 }
 
 import { spawn } from 'node:child_process'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
@@ -136,6 +136,28 @@ const originsLimitedToLocalhost = [...allowedOrigins].every((origin) => {
 const auth = new DashboardAuth(remoteAccess.getToken())
 const pluginAssetCapability = randomBytes(32).toString('base64url')
 const workerInternalToken = randomBytes(32).toString('base64url')
+const mediaSigningSecret = randomBytes(32)
+const MEDIA_TOKEN_TTL_MS = 30 * 60_000
+
+function signMediaToken(safePath: string): string {
+  const exp = String(Date.now() + MEDIA_TOKEN_TTL_MS)
+  const sig = createHmac('sha256', mediaSigningSecret).update(`${workspace}\0${safePath}\0${exp}`).digest('base64url')
+  return `${exp}.${sig}`
+}
+
+function verifyMediaToken(safePath: string, token: string | null): boolean {
+  if (!token) return false
+  const dot = token.indexOf('.')
+  if (dot <= 0) return false
+  const exp = token.slice(0, dot)
+  const sig = token.slice(dot + 1)
+  const expNum = Number(exp)
+  if (!Number.isFinite(expNum) || expNum < Date.now()) return false
+  const expected = createHmac('sha256', mediaSigningSecret).update(`${workspace}\0${safePath}\0${exp}`).digest('base64url')
+  const a = Buffer.from(sig)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
 const profile = dashboardProfile()
 const enabledFeatures = new Set<DashboardFeature>(profile.features)
 let rpcArgs = ['--mode', 'rpc', '--continue', '--name', 'Foci Dashboard', '--extension', runtimeInfoExtension, '--extension', curatedMemoryExtension, '--extension', memoryCheckpointExtension, '--extension', pluginToolsExtension, ...(enabledFeatures.has('workers') ? ['--extension', workersExtension] : []), ...(rpcSessionDir ? ['--session-dir', rpcSessionDir] : [])]
@@ -879,6 +901,67 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
       response.end(fileBuffer)
       return
     }
+  }
+
+  // Range-capable media streaming (MP3/MP4/etc.) for desktop and mobile Safari.
+  // Accepts either normal Dashboard session auth or a short-lived per-file HMAC token.
+  if (request.method === 'GET' && url.pathname === '/api/files/media') {
+    const rawPath = url.searchParams.get('path') ?? ''
+    const safePath = files.validateRelative(rawPath)
+    const authed = !auth.enabled || auth.authenticate(request) || verifyMediaToken(safePath, url.searchParams.get('mt'))
+    if (!authed) {
+      json(response, 401, { error: 'Authentication required' })
+      return
+    }
+    const { absolute, size, mimeType } = await files.mediaMeta(safePath)
+    const rangeHeader = request.headers.range
+    if (rangeHeader && size > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+      if (!match) {
+        response.writeHead(416, { 'content-range': `bytes */${size}` })
+        response.end()
+        return
+      }
+      let start = match[1] ? Number.parseInt(match[1], 10) : 0
+      let end = match[2] ? Number.parseInt(match[2], 10) : size - 1
+      if (!match[1] && match[2]) {
+        const suffix = Number.parseInt(match[2], 10)
+        start = Math.max(0, size - suffix)
+        end = size - 1
+      }
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= size) {
+        response.writeHead(416, { 'content-range': `bytes */${size}` })
+        response.end()
+        return
+      }
+      end = Math.min(end, size - 1)
+      const chunkSize = end - start + 1
+      response.writeHead(206, {
+        'content-type': mimeType,
+        'content-length': chunkSize,
+        'content-range': `bytes ${start}-${end}/${size}`,
+        'accept-ranges': 'bytes',
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+      })
+      const stream = createReadStream(absolute, { start, end })
+      stream.on('error', () => { if (!response.destroyed) response.destroy() })
+      request.on('close', () => stream.destroy())
+      stream.pipe(response)
+      return
+    }
+    response.writeHead(200, {
+      'content-type': mimeType,
+      'content-length': size,
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    })
+    const stream = createReadStream(absolute)
+    stream.on('error', () => { if (!response.destroyed) response.destroy() })
+    request.on('close', () => stream.destroy())
+    stream.pipe(response)
+    return
   }
 
   if (auth.enabled && !auth.authenticate(request)) {
@@ -1832,6 +1915,16 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
       'x-content-type-options': 'nosniff',
     })
     response.end(content)
+    return
+  }
+  if (url.pathname === '/api/files/media-token') {
+    const { safePath, size, mimeType } = await files.mediaMeta(url.searchParams.get('path') ?? '')
+    const token = signMediaToken(safePath)
+    json(response, 200, {
+      url: `/api/files/media?path=${encodeURIComponent(safePath)}&mt=${encodeURIComponent(token)}`,
+      mimeType,
+      size,
+    })
     return
   }
   if (url.pathname === '/api/files/raw' || url.pathname === '/api/files/image') {

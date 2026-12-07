@@ -395,6 +395,29 @@ export class FileService {
     return { buffer, mimeType }
   }
 
+  async mediaMeta(path: string): Promise<{ safePath: string; absolute: string; size: number; mimeType: string }> {
+    const safePath = this.validateRelative(path)
+    const ext = extname(safePath).toLowerCase()
+    const mediaMimeTypes: Record<string, string> = {
+      '.mp3': 'audio/mpeg',
+      '.wav': 'audio/wav',
+      '.m4a': 'audio/mp4',
+      '.ogg': 'audio/ogg',
+      '.aac': 'audio/aac',
+      '.flac': 'audio/flac',
+      '.mp4': 'video/mp4',
+      '.m4v': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mov': 'video/quicktime',
+    }
+    const mimeType = mediaMimeTypes[ext]
+    if (!mimeType) throw new FileAccessError('Unsupported media format', 415)
+    const absolute = await this.existingPath(safePath)
+    const info = await stat(absolute)
+    if (!info.isFile()) throw new FileAccessError('Path is not a file')
+    return { safePath, absolute, size: info.size, mimeType }
+  }
+
   async listHtmlFiles(): Promise<string[]> {
     const results: string[] = []
     const queue = [this.root]

@@ -68,3 +68,24 @@ test('creates folders, uploads to target folder, renames, and deletes safely', a
     assert.equal(rootList.length, 0)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('validates mp3 and mp4 media metadata and rejects unsupported formats', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-media-meta-'))
+  try {
+    const service = new FileService(root)
+    const mp3 = await service.upload('clip.mp3', Readable.from([Buffer.from('ID3mockaudio')]))
+    const mp4 = await service.upload('demo.mp4', Readable.from([Buffer.from('0000ftypmp42')]))
+    const txt = await service.upload('readme.txt', Readable.from(['hello']))
+
+    const audioMeta = await service.mediaMeta(mp3.path)
+    assert.equal(audioMeta.mimeType, 'audio/mpeg')
+    assert.equal(audioMeta.size, 12)
+
+    const videoMeta = await service.mediaMeta(mp4.path)
+    assert.equal(videoMeta.mimeType, 'video/mp4')
+    assert.equal(videoMeta.size, 12)
+
+    await assert.rejects(service.mediaMeta(txt.path), /Unsupported media format/)
+    await assert.rejects(service.mediaMeta('../outside.mp4'), FileAccessError)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

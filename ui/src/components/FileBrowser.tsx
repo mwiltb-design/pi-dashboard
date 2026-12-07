@@ -3,6 +3,7 @@ import { useFiles, type FileEntry, type GitFileState } from '../hooks/useFiles'
 import { useMemoryBank } from '../hooks/useMemoryBank'
 import { Chip, Panel } from './Panel'
 import { ImageViewer } from './ImageViewer'
+import { MediaViewer } from './MediaViewer'
 import type { FileChatContext } from './FilesChatPanel'
 import type { EditorSelectionContext } from './FileEditor'
 
@@ -339,8 +340,13 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
   const isMarkdown = files.preview?.language === 'markdown'
   const isPdf = files.selectedPath?.toLowerCase().endsWith('.pdf') === true
   const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif'])
+  const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.flac'])
+  const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.mov'])
   const ext = files.selectedPath ? files.selectedPath.slice(files.selectedPath.lastIndexOf('.')).toLowerCase() : ''
   const isImage = IMAGE_EXTENSIONS.has(ext)
+  const isAudio = AUDIO_EXTENSIONS.has(ext)
+  const isVideo = VIDEO_EXTENSIONS.has(ext)
+  const isMedia = isAudio || isVideo
 
   useEffect(() => {
     onChatContextChange(!memory.activeTier && files.selectedPath ? { path: files.selectedPath } : undefined)
@@ -694,15 +700,16 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                       </button>
                     )}
                     <div className="file-preview-head__title">
-                      <span className="eyebrow">{files.mode === 'diff' ? 'Git diff' : isPdf ? 'PDF preview' : isImage ? 'Image viewer' : files.mode === 'edit' ? 'File editor' : files.mode === 'rendered' ? 'Rendered Markdown' : 'Source'}</span>
+                      <span className="eyebrow">{files.mode === 'diff' ? 'Git diff' : isPdf ? 'PDF preview' : isImage ? 'Image viewer' : isVideo ? 'Video player' : isAudio ? 'Audio player' : files.mode === 'edit' ? 'File editor' : files.mode === 'rendered' ? 'Rendered Markdown' : 'Source'}</span>
                       <h2 title={files.selectedPath}>{files.selectedPath ?? 'Select a file or choose a Memory tier'}</h2>
                     </div>
                     {files.selectedPath && (
                       <div className="file-mode-toggle">
                         {isMarkdown && <button className={files.mode === 'rendered' ? 'is-active' : ''} type="button" onClick={() => files.setMode('rendered')}>Rendered</button>}
-                        {!isImage && <button className={files.mode === 'source' ? 'is-active' : ''} type="button" onClick={() => files.setMode('source')}>{isPdf ? 'Preview' : 'Source'}</button>}
+                        {!isImage && !isMedia && <button className={files.mode === 'source' ? 'is-active' : ''} type="button" onClick={() => files.setMode('source')}>{isPdf ? 'Preview' : 'Source'}</button>}
                         {isImage && <button className={files.mode === 'source' ? 'is-active' : ''} type="button" onClick={() => files.setMode('source')}>Image</button>}
-                        {editable && !isPdf && !isImage && <button className={files.mode === 'edit' ? 'is-active' : ''} type="button" disabled={!files.canEdit} title={!files.canEdit ? 'Only complete text files up to 1 MB can be edited' : undefined} onClick={() => files.setMode('edit')}>Edit</button>}
+                        {isMedia && <button className={files.mode === 'source' ? 'is-active' : ''} type="button" onClick={() => files.setMode('source')}>{isVideo ? 'Video' : 'Audio'}</button>}
+                        {editable && !isPdf && !isImage && !isMedia && <button className={files.mode === 'edit' ? 'is-active' : ''} type="button" disabled={!files.canEdit} title={!files.canEdit ? 'Only complete text files up to 1 MB can be edited' : undefined} onClick={() => files.setMode('edit')}>Edit</button>}
                         <button className={files.mode === 'diff' ? 'is-active' : ''} type="button" onClick={() => files.setMode('diff')}>Diff</button>
                       </div>
                     )}
@@ -725,6 +732,16 @@ export function FileBrowser({ workspaceRevision, editable, onChatContextChange }
                         previewContent={files.preview?.content}
                         onSendToChat={(imgPath) => {
                           onChatContextChange({ path: imgPath })
+                        }}
+                      />
+                    ) : isMedia ? (
+                      <MediaViewer
+                        path={files.selectedPath}
+                        name={files.selectedPath.split('/').at(-1) || 'media'}
+                        kind={isVideo ? 'video' : 'audio'}
+                        size={files.preview?.size}
+                        onSendToChat={(mediaPath) => {
+                          onChatContextChange({ path: mediaPath })
                         }}
                       />
                     ) : files.preview ? (
