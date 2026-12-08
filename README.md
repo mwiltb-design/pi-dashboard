@@ -12,11 +12,13 @@ Pi Dashboard is now **Foci Dashboard**. Pi remains the assistant inside the app.
 
 ## What is included
 
-- **Chat and continuous session pipeline:** streaming Pi conversations, model selection, saved history, branching, and compaction through the active Pi runtime. Includes draggable floating chat panels accessible across both the Files and Workers tabs to maintain a single continuous conversation with Pi.
-- **Files, editor & 960px workspace:** expanded 960px workspace window height, workspace tree browsing, CodeMirror editor with Git state indicators, diff view, and dedicated 3-tier Memory Bank controls.
-- **Built-in Image Viewer:** rich image previewing with zoom (+ / − / 100% / Fit), copy path, download, and "Send to Chat". Fully supported on mobile devices over Tailscale with fast base64 data preview and authenticated session fallbacks.
-- **Mobile Camera & File Uploader:** instant camera photo capture (`📷 Snap photo`) and device file upload (`⇧ Upload files`) directly into the project's collision-safe `uploaded/` folder.
-- **Inline PDF previewer:** read-only embedded PDF viewer integrated directly in the workspace pane.
+- **Chat, continuous session pipeline & copyable prompts:** streaming Pi conversations, model selection, saved history, branching, and compaction through the active Pi runtime. Includes draggable floating chat panels across Files and Workers tabs, dedicated one-click **Copy Prompt** cards (` ```prompt `), per-block copy buttons, and whole-message copy.
+- **VS Code–style Files, editor & 960px workspace:** expandable/collapsible folder tree with a resizable and collapsible split divider, 1-line start-truncated breadcrumbs, locked editor tabs with 2-line path wrapping, inline **New Folder**, **Rename**, and **Delete** (via hover actions and right-click context menu), CodeMirror editor with Git badges and diff view, and dedicated 3-tier Memory Bank controls.
+- **Built-in Image, Media (MP3/MP4) & PDF Viewers:**
+  - **Image Viewer:** zoom (+ / − / 100% / Fit), copy path, download, and "Send to Chat" with fast base64 preview for mobile over Tailscale.
+  - **Streaming Audio & Video Player:** lightweight native playback for `.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac`, `.mp4`, `.m4v`, `.webm`, and `.mov` with HTTP Range (`206 Partial Content`) seeking and short-lived per-file signed tokens for desktop and mobile Safari over Tailscale.
+  - **Inline PDF Previewer:** read-only embedded PDF viewer integrated directly in the workspace pane.
+- **Drag-and-Drop & Mobile Camera File Uploader:** drag and drop files directly onto the Files sidebar or onto any specific folder, or use instant camera capture (`📷 Snap photo`) and file picker (`⇧ Upload files`) into collision-safe storage.
 - **Multitask Worker Board & Plan Graph:** visual task plan graph with execution status, progress bar, task prompt inspection before and after execution, and per-task CLI/model dropdown overrides.
 - **Terminal:** optional local pseudo-terminal powered by `node-pty`.
 - **App Previewer:** responsive previews for workspace HTML files and local development servers.
@@ -68,7 +70,7 @@ The current version is **1.0.0-alpha.4**. Recent upgrades:
 
 | Version | Upgrade |
 | --- | --- |
-| `1.0.0-alpha.4` (Latest) | Interactive Plan Graph with prompt inspector and dynamic CLI/model picker; built-in Image Viewer with mobile Tailscale auth; mobile camera & file uploader; expanded 960px workspace window; floating chat pipeline across Files and Workers tabs; SubPi session isolation; auto-detecting Tailnet hostname; O(1) worker persistence with `submissionId` timeout recovery and accurate cleanup diagnostics; Windows ConPTY crash fix when closing Manage CLI / Terminal consoles. |
+| `1.0.0-alpha.4` (Latest) | VS Code–style expandable file tree with resizable/collapsible split pane, New Folder/Rename/Delete actions, and drag-and-drop uploads; lightweight streaming MP3/MP4 media viewer (desktop & mobile Tailscale); copyable `✦ Prompt` cards and code copy buttons in chat; Interactive Plan Graph with prompt inspector and dynamic CLI/model picker; built-in Image Viewer and mobile camera uploader; expanded 960px workspace; floating chat pipeline across Files and Workers; SubPi session isolation; O(1) worker persistence with `submissionId` timeout recovery; Windows ConPTY Manage CLI crash fix. |
 | `1.0.0-alpha.3` | First-pass Foci Dashboard rebrand with updated UI branding, docs, launcher copy, and Foci logo/favicon assets. |
 | `1.0.0-alpha.2` | Files-tab uploads, collision-safe `uploaded/` storage, and inline PDF viewing. |
 | `1.0.0-alpha.1` | Initial desktop alpha and durable multi-provider worker supervision. |
