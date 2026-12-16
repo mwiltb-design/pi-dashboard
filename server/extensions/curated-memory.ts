@@ -5,13 +5,18 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { normalizeCuratedMemorySettings } from '../src/curated-memory.js'
 
 const agentDir = process.env.PI_AGENT_DIR ?? resolve(homedir(), '.pi/agent')
-const workspace = process.env.PI_DASHBOARD_WORKSPACE ?? process.cwd()
 const settingsPath = process.env.PI_DASHBOARD_CURATED_MEMORY_SETTINGS_PATH ?? resolve(agentDir, 'dashboard/curated-memory/settings.json')
 const userPath = process.env.PI_DASHBOARD_USER_PROFILE_PATH ?? resolve(agentDir, 'USER.md')
 const globalPath = process.env.PI_DASHBOARD_GLOBAL_MEMORY_PATH ?? resolve(agentDir, 'MEMORY.md')
-const projectPath = process.env.PI_DASHBOARD_PROJECT_MEMORY_PATH ?? resolve(workspace, 'MEMORY.md')
 const skillPath = process.env.PI_DASHBOARD_CURATED_MEMORY_SKILL_PATH ?? resolve(process.cwd(), 'skills/curated-memory')
 const MAX_FILE_CHARACTERS = 16_000
+
+function resolveProjectMemoryPath(): string {
+  if (process.env.PI_DASHBOARD_PROJECT_MEMORY_PATH) {
+    return process.env.PI_DASHBOARD_PROJECT_MEMORY_PATH
+  }
+  return resolve(process.cwd(), 'MEMORY.md')
+}
 
 function jsonFile(path: string): unknown {
   try { return JSON.parse(readFileSync(path, 'utf8')) as unknown } catch { return undefined }
@@ -49,6 +54,7 @@ export default function (pi: ExtensionAPI) {
       if (global) sections.push(block('Durable global memory', globalPath, global))
     }
     if (current.projectEnabled) {
+      const projectPath = resolveProjectMemoryPath()
       const project = memoryFile(projectPath)
       if (project) sections.push(block('Project memory', projectPath, project))
     }

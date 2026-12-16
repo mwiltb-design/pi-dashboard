@@ -165,6 +165,8 @@ let rpc = registerRpcListeners(new PiRpcProcess({
   cwd: workspace,
   args: rpcArgs,
   env: {
+    PI_DASHBOARD_WORKSPACE: workspace,
+    PI_DASHBOARD_PROJECT_MEMORY_PATH: resolve(workspace, 'MEMORY.md'),
     PI_DASHBOARD_WORKER_INTERNAL_TOKEN: workerInternalToken,
     PI_DASHBOARD_PLUGIN_STATE_ROOT: pluginStateRoot,
     PI_DASHBOARD_PLUGIN_CODE_ROOT: pluginCodeRoot,
@@ -334,6 +336,7 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   await rpc.stop()
 
   workspace = targetWorkspace
+  process.env.PI_DASHBOARD_WORKSPACE = workspace
   workspaceKey = createHash('sha256').update(workspace.toLowerCase()).digest('hex').slice(0, 12)
   projectSlug = basename(workspace).toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'workspace'
   projectDataDir = resolve(defaultDashboardDataDir, 'projects', `${projectSlug}-${workspaceKey}`)
@@ -375,6 +378,8 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
     cwd: workspace,
     args: rpcArgs,
     env: {
+      PI_DASHBOARD_WORKSPACE: workspace,
+      PI_DASHBOARD_PROJECT_MEMORY_PATH: resolve(workspace, 'MEMORY.md'),
       PI_DASHBOARD_WORKER_INTERNAL_TOKEN: workerInternalToken,
       PI_DASHBOARD_PLUGIN_STATE_ROOT: pluginStateRoot,
       PI_DASHBOARD_PLUGIN_CODE_ROOT: pluginCodeRoot,
