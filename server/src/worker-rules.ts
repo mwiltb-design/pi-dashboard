@@ -25,9 +25,8 @@ const DEFAULT_CONFIG: WorkerConfiguration = {
 const DEFAULT_ROUTER_MD = `# Global worker routing
 
 System → Global worker models controls all projects. Never specify model IDs or effort.
-Sub-Pi handles routine implementation and tests. Codex handles review and complex planning.
-Use Antigravity for research and broad analysis. Reserve advanced tiers for hard work.
-Use the Multistep Board for Moderate, Complex and escalated work. Record criteria and evidence.
+Pi chooses enabled providers using global preferences. Favor Sub-Pi for routine work and Antigravity for web searches.
+Use the Multistep Board for Moderate, Complex and escalated tasks. Only Complex work requires cross-family review.
 `
 
 const DEFAULT_ANTIGRAVITY_MD = `# Antigravity CLI Guidelines (Level 2)
@@ -101,9 +100,17 @@ export class WorkerRulesService {
 
       // Seed ROUTING.md (Level 1)
       try {
-        await stat(this.routerFile)
-      } catch {
-        await writeFile(this.routerFile, DEFAULT_ROUTER_MD, 'utf8')
+        const existing = await readFile(this.routerFile, 'utf8')
+        const previous = `# Global worker routing
+
+System → Global worker models controls all projects. Never specify model IDs or effort.
+Sub-Pi handles routine implementation and tests. Codex handles review and complex planning.
+Use Antigravity for research and broad analysis. Reserve advanced tiers for hard work.
+Use the Multistep Board for Moderate, Complex and escalated work. Record criteria and evidence.
+`
+        if (existing === previous) await writeFile(this.routerFile, DEFAULT_ROUTER_MD, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') await writeFile(this.routerFile, DEFAULT_ROUTER_MD, 'utf8')
       }
 
       // Seed Level 2 rule files

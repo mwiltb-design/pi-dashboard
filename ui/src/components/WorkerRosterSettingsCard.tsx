@@ -1,54 +1,65 @@
 import { useState } from 'react'
-import { useWorkerRoster, type WorkerSlot } from '../hooks/useWorkerRoster'
+import { useWorkerRoster, type WorkerSlot, type Preferences, type Preference } from '../hooks/useWorkerRoster'
 
 export function WorkerRosterSettingsCard() {
   const { snapshot, saving, scanning, error, successMessage, scanModels, saveSlots } = useWorkerRoster()
   const [draft, setDraft] = useState<WorkerSlot[] | null>(null)
+  const [bias, setBias] = useState<Preferences | null>(null)
   const slots = draft ?? snapshot?.slots ?? []
+  const preferences = bias ?? snapshot?.preferences
   const busy = saving || scanning
-  const models = (s: WorkerSlot) => snapshot?.catalog.find(c => c.providerId === s.providerId)?.models ?? []
-  const invalid = (s: WorkerSlot) => s.model && !models(s).some(m => m.id === s.model)
-  function change(index: number, patch: Partial<WorkerSlot>) {
-    setDraft(slots.map((s, i) => i === index ? { ...s, ...patch } : s))
-  }
+  const invalid = slots.some(s => snapshot?.enabled?.[s.providerId] !== false && s.model && !snapshot?.catalog.find(c => c.providerId === s.providerId)?.models.some(m => m.id === s.model))
+  const update = (slot: WorkerSlot, patch: Partial<WorkerSlot>) =>
+    setDraft(slots.map(s => s === slot ? { ...s, ...patch } : s))
 
-  return <section className="system-section" style={{ gridColumn: '1 / -1' }}>
-    <span className="eyebrow">All projects</span>
-    <h2>Global worker models</h2>
-    <p>One Sub-Pi workhorse and two tiers per CLI. Changes apply when queued work starts. Primary Pi stays separate.</p>
-    <div style={{ display: 'grid', gap: 12, margin: '18px 0' }}>
-      {slots.map((slot, i) => {
-        const options = models(slot)
-        const selected = options.find(m => m.id === slot.model)
-        const label = slot.providerId === 'sub-pi' ? 'Sub-Pi · workhorse' : (slot.providerId === 'codex-cli' ? 'Codex' : 'Antigravity') + ' · ' + slot.tier
-        return <div key={label} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <strong style={{ flex: '0 0 190px' }}>{label}</strong>
-          <select aria-label={label} style={{ flex: '3 1 220px', minWidth: 0, padding: 8 }} disabled={busy} value={slot.model}
-            onChange={event => {
-              const model = event.target.value
-              const option = options.find(m => m.id === model)
-              const effort = slot.tier === 'advanced' ? 'high' : 'medium'
-              change(i, { model, thinkingLevel: option?.reasoningSupported && (!option.efforts || option.efforts.includes(effort)) ? effort : 'none' })
-            }}>
-            <option value="">{options.length ? 'Unassigned' : 'No models found · refresh to check'}</option>
-            {invalid(slot) && <option disabled value={slot.model}>Unavailable · {slot.model}</option>}
-            {options.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-          <select aria-label={label + ' reasoning effort'} style={{ flex: '1 1 140px', padding: 8 }} value={slot.thinkingLevel}
-            disabled={busy || !selected?.reasoningSupported} onChange={e => change(i, { thinkingLevel: e.target.value as WorkerSlot['thinkingLevel'] })}>
-            <option value="none">Model default</option>
-            {['low','medium','high'].filter(e => !selected?.efforts || selected.efforts.includes(e)).map(e => <option key={e} value={e}>{e} effort</option>)}
-          </select>
+  return <section className="system-section worker-settings">
+    <header><div><span className="eyebrow">All projects</span>
+      <h2>Global worker models</h2>
+      <p>Pi chooses a worker for each objective. Preferred workers get priority when suitable. Reserve workers handle exceptions.</p>
+    </div></header>
+    {preferences && snapshot?.catalog.map(({ providerId: id, providerName, models }) => {
+      const enabled = snapshot.enabled?.[id] !== false
+      return <div key={id} className="worker-settings__row">
+        <div className="worker-settings__provider">
+          <strong>{providerName}</strong>
+          {enabled ? <select aria-label={providerName + ' preference'} value={preferences[id]} disabled={busy}
+            onChange={e => setBias({ ...preferences, [id]: e.target.value as Preference })}>
+            <option value="preferred">Preferred</option><option value="neutral">Neutral</option><option value="reserve">Reserve</option>
+          </select> : <small>Disabled</small>}
         </div>
-      })}
-    </div>
-    <p>Validation uses Pi’s available models, the Codex cache and the Antigravity model list. Unassigned or unavailable slots cannot run.</p>
-    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {enabled ? slots.filter(s => s.providerId === id).map(slot => {
+          const label = id === 'sub-pi' ? 'Workhorse' : slot.tier === 'advanced' ? 'Advanced' : 'Standard'
+          const selected = models.find(m => m.id === slot.model)
+          return <div className="worker-settings__slot" key={slot.tier}>
+            <label><span>{label}</span>
+              <select aria-label={providerName + ' ' + label} value={slot.model} disabled={busy}
+                onChange={e => {
+                  const model = e.target.value
+                  const option = models.find(m => m.id === model)
+                  const effort = slot.tier === 'advanced' ? 'high' : 'medium'
+                  update(slot, { model, thinkingLevel: option?.reasoningSupported && (!option.efforts || option.efforts.includes(effort)) ? effort : 'none' })
+                }}>
+                <option value="">{models.length ? 'Unassigned' : 'Refresh to discover models'}</option>
+                {!selected && slot.model && <option disabled value={slot.model}>Unavailable · {slot.model}</option>}
+                {models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+            {selected?.reasoningSupported && <label><span>Effort</span>
+              <select aria-label={providerName + ' ' + label + ' effort'} disabled={busy} value={slot.thinkingLevel}
+                onChange={e => update(slot, { thinkingLevel: e.target.value as WorkerSlot['thinkingLevel'] })}>
+                <option value="none">Default</option>
+                {['low','medium','high'].filter(v => !selected.efforts || selected.efforts.includes(v)).map(v => <option key={v} value={v}>{v}</option>)}
+              </select></label>}
+          </div>
+        }) : <small>Enable in Workers → Provider readiness to configure models.</small>}
+      </div>
+    })}
+    {invalid && <div className="system-inline-warning">Refresh unavailable models or clear their assignments before saving.</div>}
+    <footer className="worker-actions">
+      <small role="status">{error || successMessage || (snapshot?.lastScannedAt ? 'Checked ' + new Date(snapshot.lastScannedAt).toLocaleString() : 'Refresh to load available models.')}</small>
       <button className="button button--quiet" disabled={busy} onClick={() => void scanModels()}>{scanning ? 'Checking…' : 'Refresh and validate'}</button>
-      <button className="button button--primary" disabled={busy || !draft || slots.some(invalid)} onClick={async () => { if (await saveSlots(slots)) setDraft(null) }}>Save globally</button>
-    </div>
-    {snapshot?.lastScannedAt && <small>Last checked {new Date(snapshot.lastScannedAt).toLocaleString()}</small>}
-    {slots.some(invalid) && <p className="form-error">Replace or clear unavailable selections before saving.</p>}
-    {error ? <p className="form-error">{error}</p> : <p role="status">{successMessage}</p>}
+      <button className="button button--primary" disabled={busy || (!draft && !bias) || invalid}
+        onClick={async () => { if (preferences && await saveSlots(slots, preferences)) { setDraft(null); setBias(null) } }}>Save globally</button>
+    </footer>
   </section>
 }

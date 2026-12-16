@@ -92,7 +92,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
 
   get provider(): WorkerProviderStatus {
     const claudeHome = this.options.claudeHome ?? join(homedir(), '.claude')
-    const authenticated = existsSync(join(claudeHome, 'auth.json')) || existsSync(join(claudeHome, 'session.json'))
+    const authenticated = existsSync(join(claudeHome, '.credentials.json')) || existsSync(join(claudeHome, 'auth.json')) || existsSync(join(claudeHome, 'session.json'))
     const ready = this.options.enabled && authenticated
 
     return {

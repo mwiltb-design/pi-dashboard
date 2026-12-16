@@ -1,0 +1,39 @@
+/* Worker settings and project plans share the dashboard form palette. */
+.worker-settings, .objective-board { grid-column: 1 / -1; container-type: inline-size; }
+.worker-settings__row, .worker-actions, .objective-editor, .objective-fields { padding: 12px 13px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.worker-settings__row, .objective-row, .objective-editor { border-bottom: 1px solid var(--line); }
+.worker-settings__row { display: grid; grid-template-columns: minmax(120px, .55fr) repeat(2, minmax(0, 1fr)); align-items: end; }
+.worker-settings__row strong, .objective-board strong { font-size: 12px; color: var(--text); }
+.worker-settings__provider, .worker-settings label, .objective-board label { min-width: 0; display: grid; gap: 5px; }
+.worker-settings__slot { min-width: 0; display: flex; gap: 6px; }
+.worker-settings__slot label:first-child { flex: 1; }
+.worker-settings__slot label + label { width: 84px; }
+.worker-settings label, .worker-settings small, .objective-board label, .objective-board small, .objective-board p { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.worker-settings select, .objective-board :is(select,input,textarea) { width: 100%; min-width: 0; padding: 9px; background: var(--field); color: var(--text); font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 8px; }
+.worker-settings option, .objective-board option { background: var(--field); color: var(--text); }
+.worker-settings .button, .objective-board .button { font-size: 11px; }
+.worker-actions small { margin-right: auto; }
+.objective-board > header { flex-wrap: wrap; }
+.objective-board progress { width: 100%; height: 5px; display: block; accent-color: var(--accent); }
+.objective-row summary { cursor: pointer; padding: 12px 13px; display: flex; gap: 10px; align-items: center; }
+.objective-row summary:hover { background: var(--panel-2); }
+.objective-row summary div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.objective-row summary small { display: block; }
+.objective-row summary::after { content: '⌄'; color: var(--muted); }
+.objective-row[open] summary::after { content: '⌃'; }
+.objective-row .completed, .objective-row .running { color: var(--accent); }
+.objective-row .failed, .objective-row .rejected { color: var(--red); }
+.objective-editor > label, .objective-fields > label { flex: 1 1 145px; }
+.objective-board .objective-wide { flex-basis: 100%; }
+.objective-fields { background: var(--panel); }
+.objective-board textarea { resize: vertical; }
+.objective-board p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+@container (max-width: 690px) {
+  .worker-settings__row { grid-template-columns: 1fr 1fr; }
+  .worker-settings__provider { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; align-items: center; }
+}
+@container (max-width: 490px) {
+  .worker-settings__row { grid-template-columns: minmax(0,1fr); }
+  .worker-actions small { width: 100%; }
+  .objective-editor > label, .objective-fields > label { flex-basis: 100%; }
+}

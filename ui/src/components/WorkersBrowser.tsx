@@ -220,7 +220,7 @@ export function WorkersBrowser({
             </div>
           </header>
           <div className="worker-provider-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-            {providers.filter(p => p.id !== 'claude-cli').map((provider) => {
+            {providers.map((provider) => {
               const isSubPi = provider.id === 'sub-pi'
               const mark = isSubPi ? 'π' : provider.id === 'antigravity-cli' ? '⚡' : provider.id === 'codex-cli' ? '⌥' : '✦'
 

@@ -39,7 +39,7 @@ import type { WorkerSupervisorConfig } from './worker-supervisor-types.js'
 import { ProjectService } from './project-service.js'
 import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
-import { WorkerRosterService, route } from './worker-roster-service.js'
+import { WorkerRosterService, familyOf } from './worker-roster-service.js'
 import { WorkerPlanService } from './worker-plan-service.js'
 import { discoverAgyModels, discoverCodexModels } from './worker-model-discovery.js'
 import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
@@ -691,19 +691,33 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       if (step.status === 'completed' || step.status === 'running' || plan!.steps.some(s => s.stepIndex < step.stepIndex && s.status !== 'completed'))
         throw new WorkerError('Evaluate the current step before proceeding.', 409)
     }
-    const selected = step ? route(step.roleId, step.providerId, step.tier) : route(body.role, body.providerId, body.tier)
-    if (step && body.mode && selected.mode !== body.mode) throw new WorkerError('Mode differs from the board role. Retrieve the current plan before delegating.', 409)
-    try { workerRoster.resolve(selected.providerId, selected.tier) }
-    catch (error) { throw new WorkerError((error as Error).message, 409) }
-    const task = await workers.start({
+    if (body.complexity === 'complex' && plan?.complexity !== 'complex')
+      throw new WorkerError('Publish a Complex board before delegating complex work.', 409)
+    const taskType = step?.taskType || body.taskType || body.mode
+    const supervisor = workers
+    const ready = (await supervisor.providers()).filter(p => p.status === 'ready').map(p => p.id)
+    if (supervisor !== workers || board !== workerPlan || (step && board.snapshot()?.updatedAt !== plan?.updatedAt))
+      throw new WorkerError('Project or plan changed. Check the active board before delegating.', 409)
+    let selected
+    try {
+      selected = workerRoster.choose({
+        taskType, web: step?.web ?? body.web,
+        providerId: step?.providerId || body.providerId,
+        tier: step?.tier || body.tier, reviewOf: step?.reviewOf,
+      }, ready)
+    } catch (error) { throw new WorkerError((error as Error).message, 409) }
+    if (body.mode && selected.mode !== body.mode) throw new WorkerError('Permission mode differs from the task type.', 409)
+    if (plan?.complexity === 'complex' && step && !familyOf(workerRoster.resolve(selected.providerId, selected.tier).model.id))
+      throw new WorkerError('Choose a recognized model family for complex work.', 409)
+    const task = await supervisor.start({
       providerId: selected.providerId, tier: selected.tier,
-      mode: step ? selected.mode : body.mode || selected.mode,
+      mode: selected.mode, reviewOf: step?.reviewOf,
       prompt: step ? [step.prompt, 'Acceptance: ' + step.criteria, body.prompt !== step.prompt ? body.prompt : ''].filter(Boolean).join('\n') : body.prompt,
       bounds: body.bounds,
       submissionId: body.submissionId,
     })
     if (step && board.snapshot()?.id === plan?.id) await board.updateStep(step.stepIndex, {
-      taskId: task.id, status: 'running', startedAt: new Date().toISOString(), finishedAt: undefined,
+      providerId: selected.providerId, tier: selected.tier, taskId: task.id, status: 'running', startedAt: new Date().toISOString(), finishedAt: undefined,
     })
     return task
   }
@@ -773,7 +787,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       const body = await readJsonBody(request)
       const steps = Array.isArray(body.steps) ? body.steps : []
       const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
-      const plan = await workerPlan.publishPlan(title, steps)
+      const plan = await workerPlan.publishPlan(title, steps, body.complexity)
       record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Pi published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
       json(response, 200, plan)
       return
@@ -785,6 +799,15 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       const step = board.snapshot()?.steps.find(s => s.stepIndex === stepIndex)
       const update = body.update as { taskId?: string; evaluation?: { verdict: 'approve' | 'reject' | 'modify'; notes: string } }
       const evaluation = update?.evaluation
+      if (step && update?.taskId === 'primary' && evaluation?.notes?.trim() && evaluation.verdict === 'approve' &&
+          step.status === 'pending' && !board.snapshot()?.steps.some(s => s.stepIndex < stepIndex && s.status !== 'completed')) {
+        const primary = (await state()).model as { id?: string }
+        if (!primary?.id) throw new WorkerError('Primary model unavailable', 409)
+        json(response, 200, await board.updateStep(stepIndex, {
+          evaluation, status: 'completed', providerId: 'primary', modelId: primary.id, finishedAt: new Date().toISOString(),
+        }))
+        return
+      }
       if (!step?.taskId || step.status !== 'running' || update?.taskId !== step.taskId ||
           !evaluation?.notes?.trim() || !['approve','reject','modify'].includes(evaluation.verdict))
         throw new WorkerError('Evaluate the linked task with a verdict and evidence.', 409)
@@ -793,7 +816,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
           (evaluation.verdict === 'approve' && task.status !== 'completed'))
         throw new WorkerError('Wait for a terminal task. Only completed work can be approved.', 409)
       const plan = await board.updateStep(stepIndex, {
-        evaluation, status: evaluation.verdict === 'approve' ? 'completed' : evaluation.verdict === 'reject' ? 'failed' : 'pending',
+        providerId: task.providerId, modelId: task.model?.id, evaluation, status: evaluation.verdict === 'approve' ? 'completed' : evaluation.verdict === 'reject' ? 'failed' : 'pending',
         finishedAt: new Date().toISOString(),
       })
       json(response, 200, plan)
@@ -820,7 +843,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       return
     }
     if (request.method === 'GET') {
-      json(response, 200, workerRoster.snapshot())
+      json(response, 200, { ...workerRoster.snapshot(), enabled: (await workerRules.loadConfig()).providersEnabled })
       return
     }
     json(response, 404, { error: 'Not found' })
@@ -1593,7 +1616,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       const body = await readJsonBody(request)
       const steps = Array.isArray(body.steps) ? body.steps : []
       const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
-      const plan = await workerPlan.publishPlan(title, steps)
+      const plan = await workerPlan.publishPlan(title, steps, body.complexity)
       record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
       json(response, 200, plan)
       return
@@ -1617,25 +1640,26 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 
   if (url.pathname.startsWith('/api/worker-roster')) {
     if (request.method === 'GET' && url.pathname === '/api/worker-roster') {
-      json(response, 200, workerRoster.snapshot())
+      json(response, 200, { ...workerRoster.snapshot(), enabled: (await workerRules.loadConfig()).providersEnabled })
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/worker-roster') {
       const body = await readJsonBody(request)
       if (!Array.isArray(body.slots)) throw new WorkerError('Expected global model slots')
-      await workerRoster.saveSlots(body.slots)
-      json(response, 200, workerRoster.snapshot())
+      await workerRoster.saveSlots(body.slots, body.preferences)
+      json(response, 200, { ...workerRoster.snapshot(), enabled: (await workerRules.loadConfig()).providersEnabled })
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/worker-roster/scan') {
       const [models, agy, codex] = await Promise.all([
         availableModels().catch(() => []), discoverAgyModels(), discoverCodexModels(),
       ])
-      json(response, 200, await workerRoster.scanAndUpdateModels({
+      await workerRoster.scanAndUpdateModels({
         'sub-pi': models.map(m => ({ id: m.provider + '/' + m.id, name: m.name + ' (' + m.provider + ')', reasoningSupported: m.reasoning })),
         'antigravity-cli': agy,
         'codex-cli': codex,
-      }))
+      })
+      json(response, 200, { ...workerRoster.snapshot(), enabled: (await workerRules.loadConfig()).providersEnabled })
       return
     }
   }

@@ -1,4 +1,4 @@
-import { WorkerRosterService } from './worker-roster-service.js'
+import { WorkerRosterService, independent } from './worker-roster-service.js'
 import { timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
@@ -28,10 +28,13 @@ const coordinator = new WorkerCoordinator({
   archivePath: config.archivePath,
   adapters: createWorkerAdapters(config),
   rulesService: rules,
-  async resolveSlot(provider, tier) {
+  async resolveSlot(provider, tier, reviewOf) {
+    if ((await rules.loadConfig()).providersEnabled[provider] === false) throw new Error('Worker disabled before execution')
     const roster = new WorkerRosterService(rules.rootDir)
     await roster.initialize()
-    return roster.resolve(provider, tier)
+    const resolved = roster.resolve(provider, tier)
+    if (reviewOf && !independent(reviewOf, provider, resolved.model.id)) throw new Error('Independent review pending. Worker family changed.')
+    return resolved
   },
   bounds: config.bounds,
   primaryDefaults: async () => ({}),
@@ -55,6 +58,7 @@ async function dispatch(request: SupervisorRequest): Promise<unknown> {
     case 'shutdown':
       setTimeout(() => void stop(true), 25).unref()
       return { ok: true }
+    case 'providers': return coordinator.providers()
     case 'snapshot': return coordinator.snapshot()
     case 'get': return coordinator.get(String(params.id ?? ''))
     case 'getBySubmissionId': return coordinator.getBySubmissionId(String(params.submissionId ?? ''))

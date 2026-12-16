@@ -287,6 +287,11 @@ export function StackFeatureSelectorCard() {
                   <span><strong>Codex CLI</strong> — OpenAI Codex TypeScript & test generation</span>
                 </label>
                 <label className="feature-checkbox">
+                  <input type="checkbox" checked={data.providersEnabled['claude-cli'] ?? false}
+                    onChange={() => handleToggleProvider('claude-cli')} disabled={busy} />
+                  <span><strong>Claude CLI</strong> — Optional Anthropic subscription</span>
+                </label>
+                <label className="feature-checkbox">
                   <input
                     type="checkbox"
                     checked={data.showRulesEditor ?? true}

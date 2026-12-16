@@ -1,4 +1,5 @@
-import { route } from './worker-roster-service.js'
+import type { Family, TaskType } from './worker-roster-types.js'
+import { familyOf, independent, taskMode } from './worker-roster-service.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { mkdir } from 'node:fs/promises'
@@ -12,7 +13,10 @@ export interface PlanStepEvaluation {
 
 export interface PlanStep {
   stepIndex: number
-  roleId: string
+  taskType: TaskType
+  web?: boolean
+  modelId?: string
+  reviewOf?: Family
   providerId?: string
   tier?: 'standard' | 'advanced'
   criteria?: string
@@ -25,7 +29,9 @@ export interface PlanStep {
   finishedAt?: string
 }
 
+export type Complexity = 'moderate' | 'complex' | 'escalated'
 export interface MultiStepPlan {
+  complexity: Complexity
   id: string
   title: string
   status: 'idle' | 'running' | 'completed' | 'failed'
@@ -35,7 +41,8 @@ export interface MultiStepPlan {
 }
 
 export interface PlanStepInput {
-  roleId?: string
+  taskType?: TaskType
+  web?: boolean
   providerId?: string
   tier?: 'standard' | 'advanced'
   criteria?: string
@@ -58,16 +65,16 @@ export class WorkerPlanService extends EventEmitter {
         const parsed = JSON.parse(raw) as { plan: MultiStepPlan | null }
         if (parsed && parsed.plan && Array.isArray(parsed.plan.steps)) {
           this.plan = parsed.plan
+          this.plan.complexity ??= 'moderate'
+          const legacy: Record<string, TaskType> = { scout: 'research', planner: 'plan', reviewer: 'review', jev: 'review' }
           for (const step of this.plan.steps) {
-            if (!step.tier && step.status !== 'completed') {
-              if (step.roleId === 'jev') {
-                step.roleId = 'reviewer'
-                step.status = 'pending'
+            if (!step.taskType) {
+              step.taskType = legacy[Reflect.get(step, 'roleId')] ?? 'implement'
+              if (step.status === 'pending') {
+                delete step.providerId
+                delete step.tier
               }
-              Object.assign(step, route(step.roleId))
-              step.criteria = step.title
-              Reflect.deleteProperty(step, 'model')
-              Reflect.deleteProperty(step, 'thinkingLevel')
+              for (const key of ['roleId','model','thinkingLevel']) Reflect.deleteProperty(step, key)
             }
           }
         }
@@ -85,14 +92,18 @@ export class WorkerPlanService extends EventEmitter {
     }
   }
 
-  async publishPlan(title: string, steps: PlanStepInput[]): Promise<MultiStepPlan> {
+  async publishPlan(title: string, steps: PlanStepInput[], complexity: unknown = 'moderate'): Promise<MultiStepPlan> {
+    if (complexity !== 'moderate' && complexity !== 'complex' && complexity !== 'escalated') throw new Error('Invalid complexity')
+    if (!steps.length) throw new Error('A board needs at least one objective')
     if (this.plan?.steps.some(s => s.status === 'running')) throw new Error('Evaluate active work before publishing another plan')
+    for (const s of steps) taskMode(s.taskType ?? 'implement')
     const planId = `plan-${Date.now()}`
     const now = new Date().toISOString()
 
     const planSteps: PlanStep[] = steps.map((s, index) => ({
       stepIndex: index + 1,
-      ...route(s.roleId, s.providerId, s.tier),
+      taskType: s.taskType ?? 'implement', web: s.web,
+      providerId: s.providerId, tier: s.tier,
       criteria: s.criteria || s.title,
       title: s.title || `Step ${index + 1}`,
       prompt: s.prompt || s.title,
@@ -100,7 +111,7 @@ export class WorkerPlanService extends EventEmitter {
     }))
 
     this.plan = {
-      id: planId,
+      id: planId, complexity,
       title: title || 'Multi-Step Execution Plan',
       status: planSteps.length > 0 ? 'running' : 'idle',
       steps: planSteps,
@@ -118,7 +129,13 @@ export class WorkerPlanService extends EventEmitter {
     const step = this.plan.steps.find((s) => s.stepIndex === stepIndex)
     if (!step) throw new Error(`Step ${stepIndex} not found in plan`)
 
+    if (step.status === 'completed') throw new Error('Accepted steps are locked')
+    if (update.status === 'completed' && step.reviewOf && !independent(step.reviewOf, update.providerId || step.providerId || '', update.modelId))
+      throw new Error('This review must come from an independent model family')
+    if (update.status === 'completed' && this.plan.complexity === 'complex' && step.taskType !== 'review' && !familyOf(update.modelId))
+      throw new Error('Cannot confirm model family for complex work')
     Object.assign(step, update)
+    this.ensureReview()
     this.plan.updatedAt = new Date().toISOString()
 
     // Recompute overall plan status
@@ -134,16 +151,50 @@ export class WorkerPlanService extends EventEmitter {
     return this.snapshot()!
   }
 
+  // Group implementation steps by family so one review can cover several changes.
+  private ensureReview() {
+    const plan = this.plan
+    if (!plan || plan.complexity !== 'complex') return
+    const work = plan.steps.filter(s => s.taskType !== 'review')
+    if (!work.length || work.some(s => s.status !== 'completed')) return
+    const changes = work.filter(s => s.taskType === 'implement')
+    const targets = changes.length ? changes : [work[work.length - 1]]
+    const last = work[work.length - 1].stepIndex
+    const reviews = plan.steps.filter(s => s.stepIndex > last && s.taskType === 'review')
+    for (const family of new Set(targets.map(s => familyOf(s.modelId)))) {
+      if (!family || reviews.some(s => s.reviewOf === family)) continue
+      const existing = reviews.find(s => !s.reviewOf && s.status === 'pending')
+      if (existing) { existing.reviewOf = family; continue }
+      const scope = targets.filter(s => familyOf(s.modelId) === family).map(s => s.title + ' — ' + s.criteria).join('\n')
+      plan.steps.push({
+        stepIndex: plan.steps.length + 1, taskType: 'review', reviewOf: family,
+        title: 'Verify ' + family + ' work against the goal', status: 'pending',
+        criteria: 'Independent findings and supporting evidence',
+        prompt: ('Review ' + plan.title + ' against these criteria. Inspect relevant changes and checks. Report concise evidence and defects.\n' + scope).slice(0,8000),
+      })
+    }
+  }
+
   async overrideStep(
     stepIndex: number,
-    override: { roleId?: string; providerId?: string; tier?: string; criteria?: string; prompt?: string; title?: string }
+    override: { taskType?: TaskType; web?: boolean; providerId?: string; tier?: string; criteria?: string; prompt?: string; title?: string }
   ): Promise<MultiStepPlan> {
     if (!this.plan) throw new Error('No active plan to override')
     const step = this.plan.steps.find((s) => s.stepIndex === stepIndex)
     if (!step) throw new Error(`Step ${stepIndex} not found in plan`)
 
     if (step.status === 'completed' || step.status === 'running') throw new Error('Step is locked')
-    Object.assign(step, override.roleId ? route(override.roleId) : route(step.roleId, override.providerId || step.providerId, override.tier || step.tier))
+    if (override.taskType) {
+      taskMode(override.taskType)
+      if (step.reviewOf && override.taskType !== 'review') throw new Error('Independent review required')
+      step.taskType = override.taskType
+      step.web = false
+    }
+    if (override.web !== undefined) step.web = override.web
+    if (override.providerId !== undefined) {
+      step.providerId = override.providerId || undefined
+      step.tier = override.tier === 'advanced' ? 'advanced' : override.providerId ? 'standard' : undefined
+    }
     if (override.criteria) step.criteria = override.criteria
     if (override.prompt !== undefined) step.prompt = override.prompt
     if (override.title !== undefined) step.title = override.title
@@ -160,18 +211,22 @@ export class WorkerPlanService extends EventEmitter {
     if (!Number.isInteger(fromStepIndex) || fromStepIndex < 1 || fromStepIndex > this.plan.steps.length + 1 ||
         this.plan.steps.some(s => s.stepIndex >= fromStepIndex && (s.status === 'completed' || s.status === 'running')))
       throw new Error('Only amend unfinished steps after evaluation')
+    for (const s of newSteps) taskMode(s.taskType ?? 'implement')
     const keptSteps = this.plan.steps.filter((s) => s.stepIndex < fromStepIndex)
     const appendedSteps: PlanStep[] = newSteps.map((s, idx) => ({
       stepIndex: fromStepIndex + idx,
-      ...route(s.roleId, s.providerId, s.tier),
+      taskType: s.taskType ?? 'implement', web: s.web,
+      providerId: s.providerId, tier: s.tier,
       criteria: s.criteria || s.title,
       title: s.title || `Step ${fromStepIndex + idx}`,
       prompt: s.prompt || s.title,
       status: 'pending',
     }))
 
+    if (!appendedSteps.length) throw new Error('Supply replacement objectives')
     this.plan.status = 'running'
     this.plan.steps = [...keptSteps, ...appendedSteps]
+    this.ensureReview()
     this.plan.updatedAt = new Date().toISOString()
     await this.persist()
     this.emit('changed', this.snapshot())

@@ -212,9 +212,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
     description: 'Delegate a bounded task using global worker tiers. Verify results before acceptance.',
     promptSnippet: 'Use the Multistep Board for Moderate, Complex and escalated work.',
     promptGuidelines: [
-      'Handle trivial work directly. For routine work use one Sub-Pi coder then check evidence. Ignore legacy model instructions.',
-      'Moderate changes require a short board with implementation and independent reviewer. Complex goals require a planner step first, then inspect its plan and amend remaining steps. Escalate difficult failures to a board with findings, advanced diagnosis, correction and verification.',
-      'Pass planId and stepIndex for every board task. The step determines role and tier. Request compact outcomes, changed files, checks and blockers. After recovery retrieve the board and check linked tasks before retrying.',
+      'Handle trivial work directly. For routine tasks use one worker when useful and verify yourself. Moderate and escalated tasks require a board and Pi verification. Avoid separate reviews unless complex.',
+      'Choose providers dynamically. Omit providerId to apply user preferences, or choose an enabled provider for a reason. Prefer Sub-Pi for routine coding, Antigravity for web searches (web=true), and advanced tiers for hard tasks. Local research needs no web search.',
+      'For complex work publish a complex board, obtain a plan, implement, then complete the automatically added independent reviews. GPT work needs Gemini via Antigravity. Gemini work can be reviewed by GPT via Pi, Sub-Pi or Codex. Keep unavailable reviews pending.',
+      'Pass planId and stepIndex for board work. Bound each assignment. Request concise outcomes, files, checks and blockers. Resume by checking linked tasks. Reuse context for corrections.',
       'Workers execute sequentially in the background. If multiple tasks are delegated, they queue automatically.',
       'If a task returns status "still_running" or waitEnded: true, DO NOT resubmit the task. Use dashboard_get_worker_task with the taskId to check its progress.',
       'Use workers for narrow, bounded tasks with concrete deliverables.',
@@ -225,13 +226,14 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       complexity: Type.Union([Type.Literal('routine'), Type.Literal('moderate'), Type.Literal('complex'), Type.Literal('escalated')]),
       planId: Type.Optional(Type.String()),
       stepIndex: Type.Optional(Type.Integer({ minimum: 1 })),
-      role: Type.Optional(Type.String({ description: 'coder, engineer, scribe, planner, reviewer or scout' })),
+      taskType: Type.Optional(Type.Union([Type.Literal('research'), Type.Literal('plan'), Type.Literal('implement'), Type.Literal('review')])),
+      web: Type.Optional(Type.Boolean({ description: 'Online search or web research' })),
       tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       providerId: Type.Optional(Type.Union([
         Type.Literal('sub-pi'),
         Type.Literal('antigravity-cli'),
-        Type.Literal('codex-cli'),
-      ], { description: 'Target worker provider. Defaults to sub-pi if omitted.' })),
+        Type.Literal('codex-cli'), Type.Literal('claude-cli'),
+      ], { description: 'Target worker provider. Omit to apply preferences.' })),
       mode: Type.Union([
         Type.Literal('research'),
         Type.Literal('review'),
@@ -249,7 +251,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       let recoveredFromSubmissionError = false
       try {
         const payload = {
-          role: parameters.role,
+          taskType: parameters.taskType, web: parameters.web,
           providerId: parameters.providerId,
           mode: parameters.mode,
           prompt: parameters.prompt,
@@ -581,24 +583,26 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
     promptSnippet: 'Create the board before delegating Moderate or harder tasks.',
     promptGuidelines: [
       'Resume existing work via dashboard_get_plan. Preserve accepted steps with dashboard_amend_plan. After each verdict proceed autonomously until final verification or a genuine blocker.',
-      'Default roles: Sub-Pi coder, engineer and scribe, Codex standard reviewer and advanced planner, Antigravity standard scout. Override with a provider and tier for advanced debugging or broad analysis.',
+      'Name steps by objective. Use research (web=true for online), plan, implement or review. Let Pi verify moderate work. Complex boards add independent verification automatically.',
       'Execute each step sequentially with dashboard_delegate_worker, then evaluate the output with dashboard_evaluate_plan_step.',
     ],
     parameters: Type.Object({
+      complexity: Type.Union([Type.Literal('moderate'), Type.Literal('complex'), Type.Literal('escalated')]),
       title: Type.String({ minLength: 1, maxLength: 200, description: 'Title of the overall multi-step plan' }),
       steps: Type.Array(Type.Object({
         title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
         prompt: Type.String({ description: 'Detailed instruction for the worker' }),
-        roleId: Type.String({ description: 'coder, engineer, scribe, reviewer, scout or planner' }),
+        taskType: Type.Union([Type.Literal('research'), Type.Literal('plan'), Type.Literal('implement'), Type.Literal('review')]),
+        web: Type.Optional(Type.Boolean()),
         criteria: Type.String({ minLength: 1, description: 'Observable acceptance criteria' }),
-        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('antigravity-cli')])),
+        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('claude-cli'), Type.Literal('antigravity-cli')])),
         tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       }), { minItems: 1, maxItems: 20, description: 'Sequential steps for this plan' }),
     }),
     async execute(toolCallId, parameters) {
       try {
         const plan = await request('POST', '/internal/plan', {
-          title: parameters.title,
+          complexity: parameters.complexity, title: parameters.title,
           steps: parameters.steps,
         })
         return {
@@ -664,7 +668,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         Type.Literal('modify'),
       ], { description: 'Evaluation decision' }),
       notes: Type.String({ minLength: 1, maxLength: 4000, description: 'Pi\'s review findings, QA notes, or corrective instructions' }),
-      taskId: Type.String({ description: 'The linked worker taskId for this step' }),
+      taskId: Type.String({ description: 'The linked taskId, or primary for a pending step Pi personally performed or independently reviewed with evidence' }),
     }),
     async execute(toolCallId, parameters) {
       try {
@@ -707,9 +711,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       steps: Type.Array(Type.Object({
         title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
         prompt: Type.String({ description: 'Detailed instruction for the worker' }),
-        roleId: Type.String({ description: 'coder, engineer, scribe, reviewer, scout or planner' }),
+        taskType: Type.Union([Type.Literal('research'), Type.Literal('plan'), Type.Literal('implement'), Type.Literal('review')]),
+        web: Type.Optional(Type.Boolean()),
         criteria: Type.String({ minLength: 1, description: 'Observable acceptance criteria' }),
-        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('antigravity-cli')])),
+        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('claude-cli'), Type.Literal('antigravity-cli')])),
         tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       }), { minItems: 1, maxItems: 20 }),
     }),

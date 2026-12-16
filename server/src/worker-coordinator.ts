@@ -52,7 +52,7 @@ export interface WorkerCoordinatorOptions {
   adapters: WorkerAdapter[]
   rulesService: WorkerRulesService
   bounds: WorkerBounds
-  resolveSlot?: (provider: string, tier?: string) => Promise<{ model: { provider: string; id: string }; thinkingLevel?: string }>
+  resolveSlot?: (provider: string, tier?: string, reviewOf?: WorkerTask['reviewOf']) => Promise<{ model: { provider: string; id: string }; thinkingLevel?: string }>
   primaryDefaults: () => Promise<{ model?: { provider: string; id: string }; thinkingLevel?: string }>
   workspace?: string
 }
@@ -205,6 +205,21 @@ export class WorkerCoordinator extends EventEmitter {
     return join(dirname(this.options.storePath), 'worker-task-records')
   }
 
+  async providers(current?: WorkerConfiguration) {
+    const config = current ?? await this.options.rulesService.loadConfig()
+    const providers: WorkerProviderStatus[] = this.options.adapters.map((adapter) => {
+      const p = adapter.provider
+      const isEnabled = config.providersEnabled[p.id] !== false
+      return {
+        ...p,
+        enabled: isEnabled,
+        status: isEnabled ? p.status : 'disabled',
+        statusLabel: isEnabled ? p.statusLabel : 'Disabled in configuration',
+      }
+    })
+    return providers
+  }
+
   async snapshot(): Promise<{
     providers: WorkerProviderStatus[]
     activeTaskId?: string
@@ -217,16 +232,7 @@ export class WorkerCoordinator extends EventEmitter {
     const config = await this.options.rulesService.loadConfig()
     const rules = await this.options.rulesService.listRules()
 
-    const providers: WorkerProviderStatus[] = this.options.adapters.map((adapter) => {
-      const p = adapter.provider
-      const isEnabled = config.providersEnabled[p.id] !== false
-      return {
-        ...p,
-        enabled: isEnabled,
-        status: isEnabled ? p.status : 'disabled',
-        statusLabel: isEnabled ? p.statusLabel : 'Disabled in configuration',
-      }
-    })
+    const providers = await this.providers(config)
     const queued = [...this.tasks].reverse().filter((task) => task.status === 'queued')
     const queuePositions = new Map(queued.map((task, index) => [task.id, index + 1]))
 
@@ -364,6 +370,7 @@ export class WorkerCoordinator extends EventEmitter {
 
   async start(input: {
     tier?: 'standard' | 'advanced'
+    reviewOf?: WorkerTask['reviewOf']
     providerId?: string
     mode?: string
     prompt?: string
@@ -406,6 +413,7 @@ export class WorkerCoordinator extends EventEmitter {
         ['queued', 'starting', 'running'].includes(task.status) &&
         task.providerId === adapter.provider.id &&
         (task.tier ?? 'standard') === (input.tier ?? 'standard') &&
+        task.reviewOf === input.reviewOf &&
         task.mode === mode &&
         task.prompt.trim() === prompt
       )
@@ -454,7 +462,7 @@ export class WorkerCoordinator extends EventEmitter {
         runs: [run],
         providerCapabilities: adapter.provider.capabilities,
         ...(input.submissionId ? { submissionId: input.submissionId } : {}),
-        tier: input.tier,
+        tier: input.tier, reviewOf: input.reviewOf,
         ...(input.model ? { model: input.model } : {}),
         ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
       }
@@ -667,7 +675,7 @@ export class WorkerCoordinator extends EventEmitter {
 
       const defaults = await this.options.primaryDefaults()
       if (this.options.resolveSlot) {
-        const settings = await this.options.resolveSlot(task.providerId, task.tier)
+        const settings = await this.options.resolveSlot(task.providerId, task.tier, task.reviewOf)
         if (run.cancelRequested) return
         Object.assign(task, settings)
         Object.assign(runRecord, settings)

@@ -1,16 +1,10 @@
-export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe'
 export type WorkerProviderId = 'antigravity-cli' | 'codex-cli' | 'claude-cli' | 'sub-pi'
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 
-export interface WorkerRoleConfig {
-  roleId: WorkerRoleId
-  name: string
-  icon: string
-  description: string
-  mode: 'research' | 'review' | 'implement'
-  providerId: WorkerProviderId
-  tier: 'standard' | 'advanced'
-}
+export type TaskType = 'research' | 'plan' | 'implement' | 'review'
+export type Preference = 'preferred' | 'neutral' | 'reserve'
+export type Preferences = Record<WorkerProviderId, Preference>
+export type Family = 'GPT' | 'Gemini' | 'Claude'
 
 export interface ModelDescriptor {
   id: string
@@ -28,7 +22,8 @@ export interface ProviderModelCatalog {
 
 export interface WorkerRosterSnapshot {
   slots: WorkerSlot[]
-  roles: WorkerRoleConfig[]
+  preferences: Preferences
+  enabled?: Record<string, boolean>
   catalog: ProviderModelCatalog[]
   lastScannedAt: string
 }

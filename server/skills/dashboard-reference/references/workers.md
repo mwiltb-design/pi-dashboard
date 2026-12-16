@@ -4,11 +4,11 @@ Use this page for the Workers screen, delegated CLI tasks, recovery, continuatio
 
 ## Providers and modes
 
-The Dashboard uses Sub-Pi, Codex and Antigravity workers. A provider must be installed, authenticated, and enabled. Research and Review are read-only policy modes; Implement permits project edits.
+The Dashboard uses Sub-Pi, Codex, Antigravity and optional Claude CLI workers. A provider must be installed, authenticated, and enabled. Research and Review are read-only policy modes; Implement permits project edits.
 
 Workers inherit the local user's process permissions. The Dashboard scopes the process working directory and prompt to the selected project, and Codex receives its supported workspace sandbox setting. Always review external CLI changes.
 
-Use System → Global worker models to refresh, validate and save one Sub-Pi workhorse and Standard and Advanced slots for each CLI. Never pass model names or effort. For Moderate or higher complexity publish a Multistep Board, delegate each step by planId and stepIndex, evaluate results, and amend only unfinished work.
+Use System → Global worker models to refresh, validate and save one Sub-Pi workhorse and Standard and Advanced slots for each CLI. Use Research, Plan, Implement or Review objectives. Prefer Antigravity for web searches. Omit providerId to apply global preferences. Never pass model names or effort. For Moderate or higher complexity publish a Multistep Board, delegate each step by planId and stepIndex, evaluate results, and amend only unfinished work. Pi verifies ordinary work. Only complex boards require independent cross-family verification. GPT work requires Gemini via Antigravity. Gemini work can be checked by GPT via Pi, Sub-Pi or Codex.
 
 ## Queue and supervisor
 

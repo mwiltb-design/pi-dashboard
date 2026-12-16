@@ -1,19 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiFetch } from '../api'
 
-export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe'
 export type WorkerProviderId = 'antigravity-cli' | 'codex-cli' | 'claude-cli' | 'sub-pi'
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 
-export interface WorkerRoleConfig {
-  roleId: WorkerRoleId
-  name: string
-  icon: string
-  description: string
-  mode: 'research' | 'review' | 'implement'
-  providerId: WorkerProviderId
-  tier: 'standard' | 'advanced'
-}
+export type TaskType = 'research' | 'plan' | 'implement' | 'review'
+export type Preference = 'preferred' | 'neutral' | 'reserve'
+export type Preferences = Record<WorkerProviderId, Preference>
+export type Family = 'GPT' | 'Gemini' | 'Claude'
 
 export interface ModelDescriptor {
   id: string
@@ -31,7 +25,8 @@ export interface ProviderModelCatalog {
 
 export interface WorkerRosterSnapshot {
   slots: WorkerSlot[]
-  roles: WorkerRoleConfig[]
+  preferences: Preferences
+  enabled?: Record<string, boolean>
   catalog: ProviderModelCatalog[]
   lastScannedAt: string
 }
@@ -42,6 +37,7 @@ export interface WorkerSlot {
   model: string
   thinkingLevel: ReasoningEffort
 }
+
 export function useWorkerRoster() {
   const [snapshot, setSnapshot] = useState<WorkerRosterSnapshot | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
@@ -72,14 +68,14 @@ export function useWorkerRoster() {
     void fetchRoster()
   }, [fetchRoster])
 
-  const saveSlots = useCallback(async (slots: WorkerSlot[]) => {
+  const saveSlots = useCallback(async (slots: WorkerSlot[], preferences: Preferences) => {
     try {
       setError(null)
       setSaving(true)
       const res = await apiFetch('/api/worker-roster', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ slots }),
+        body: JSON.stringify({ slots, preferences }),
       })
       if (res.ok) {
         const data = (await res.json()) as WorkerRosterSnapshot

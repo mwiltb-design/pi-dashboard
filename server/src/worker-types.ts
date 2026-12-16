@@ -103,6 +103,7 @@ export interface WorkerResultEnvelope {
 
 export interface WorkerTask {
   tier?: 'standard' | 'advanced'
+  reviewOf?: import('./worker-roster-types.js').Family
   id: string
   providerId: string
   providerName: string

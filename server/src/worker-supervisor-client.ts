@@ -108,6 +108,14 @@ export class WorkerSupervisorClient {
 
   async info(): Promise<{ ok: boolean; pid: number; workspace: string }> { return this.call('ping') }
   async shutdown(): Promise<void> { await this.call('shutdown') }
+  async providers(): Promise<import('./worker-types.js').WorkerProviderStatus[]> {
+    try { return await this.call('providers') }
+    catch (error) {
+      // A pre-upgrade supervisor may still own an active project.
+      if (error instanceof WorkerError && error.status === 404) return (await this.snapshot()).providers
+      throw error
+    }
+  }
   async snapshot(): Promise<any> { return this.call('snapshot') }
   async get(id: string): Promise<WorkerTask | undefined> { return this.call('get', { id }) }
   async getBySubmissionId(submissionId: string): Promise<WorkerTask | undefined> { return this.call('getBySubmissionId', { submissionId }) }
