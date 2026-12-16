@@ -5,3 +5,9 @@ Keep model selection global in ~/.pi-dashboard/workers/models.json. Use one Sub-
 Use direct handling for trivial work and one worker for routine work. Require a project board for Moderate, Complex and escalated delegations. Record criteria, routes, task IDs and Pi decisions. Preserve approved steps during corrections.
 
 Verify with targeted automated checks and builds. Back up installed resources, deploy and compare hashes. Leave interactive testing to the user and keep Git local.
+
+## Operating the settings
+
+Open System → Global worker models. Refresh and validate checks Pi's model list, the local Codex model cache and the output of agy models. It does not run inference. Saving replaces all five slots for this user. A blank slot or a selection missing from the last scan blocks that route. Refresh after changing accounts or providers. A scan with an unavailable provider leaves its catalog empty until a successful refresh.
+
+The project board stores roles and tiers. Use dashboard_get_plan after a restart and check the linked task before retrying. For a complex goal, approve the planner's findings before amending subsequent steps. Use the linked task ID and verification notes for every verdict. Only a completed worker task is eligible for approval.
