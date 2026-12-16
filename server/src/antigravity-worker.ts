@@ -203,7 +203,6 @@ export interface AntigravityWorkerOptions {
   commandArgs?: string[]
 }
 
-const APPROVED_MODELS = new Set(['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.1-pro'])
 const APPROVED_EFFORTS = new Set(['low', 'medium', 'high'])
 
 export class AntigravityWorkerAdapter implements WorkerAdapter {

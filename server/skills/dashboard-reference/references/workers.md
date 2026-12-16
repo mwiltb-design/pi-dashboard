@@ -4,17 +4,17 @@ Use this page for the Workers screen, delegated CLI tasks, recovery, continuatio
 
 ## Providers and modes
 
-The Dashboard can use Sub-PI and installed Antigravity (`agy`), Codex (`codex`), and Claude (`claude`) CLIs. A provider must be installed, authenticated, and enabled. Research and Review are read-only policy modes; Implement permits project edits.
+The Dashboard uses Sub-Pi, Codex and Antigravity workers. A provider must be installed, authenticated, and enabled. Research and Review are read-only policy modes; Implement permits project edits.
 
 Workers inherit the local user's process permissions. The Dashboard scopes the process working directory and prompt to the selected project, and Codex receives its supported workspace sandbox setting. Always review external CLI changes.
 
-Antigravity CLI supports model selection (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.1-pro`) and configurable reasoning effort (`low`, `medium`, `high`).
+Use System → Global worker models to refresh, validate and save one Sub-Pi workhorse and Standard and Advanced slots for each CLI. Never pass model names or effort. For Moderate or higher complexity publish a Multistep Board, delegate each step by planId and stepIndex, evaluate results, and amend only unfinished work.
 
 ## Queue and supervisor
 
 One lightweight supervisor owns each project data directory through an authenticated local named pipe. One task executes at a time and additional tasks show a queue position. The UI or backend may reconnect without cancelling supervisor-owned work.
 
-The supervisor exits after two idle minutes. A later request automatically reconnects or starts it again. If the supervisor stops during a run, the next supervisor checks the recorded PID and creation time, cleans up the owned process tree when it can, and marks the run `interrupted`. It never silently reruns interrupted implementation work. A queued task remains eligible to run after recovery.
+The supervisor exits after 15 idle minutes. A later request automatically reconnects or starts it again. If the supervisor stops during a run, the next supervisor checks the recorded PID and creation time, cleans up the owned process tree when it can, and marks the run `interrupted`. It never silently reruns interrupted implementation work. A queued task remains eligible to run after recovery.
 
 Task states are `queued`, `starting`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `timed-out`, and `interrupted`.
 
@@ -46,4 +46,4 @@ Text diffs are capped at 256 KB per file and 2 MB total. Truncation is labeled. 
 
 ## Storage
 
-Project-specific task records are stored below `~/.pi-dashboard/projects/<project-key>/worker-task-records/`. Worker configuration and editable routing rules are stored under `~/.pi-dashboard/workers/`. Legacy combined task files remain untouched after migration. Archiving a task does not delete project files or provider session history.
+Project-specific task records are stored below `~/.pi-dashboard/projects/<project-key>/worker-task-records/`. Worker configuration and global models.json are stored under `~/.pi-dashboard/workers/`. Legacy combined task files remain untouched after migration. Archiving a task does not delete project files or provider session history.

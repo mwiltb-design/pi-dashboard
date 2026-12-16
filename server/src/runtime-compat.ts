@@ -4,6 +4,8 @@ import { dirname, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
+const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? ''
+
 export interface PiLaunchConfig {
   command: string
   args: string[]
@@ -74,8 +76,8 @@ export function resolvePiCli(): string {
         return resolve(dirname(fileURLToPath(mainUrl)), 'cli.js')
       } catch { return '' }
     })(),
-    resolve(process.resourcesPath ?? '', 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
-    resolve(process.resourcesPath ?? '', 'server/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
+    resolve(resourcesPath, 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
+    resolve(resourcesPath, 'server/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
     resolve(import.meta.dirname ?? '', '../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
     resolve(import.meta.dirname ?? '', '../node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
     resolve(process.cwd(), 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
@@ -137,8 +139,8 @@ export function resolveNode20CompatScript(): string {
   const candidates = [
     resolve(import.meta.dirname ?? '', 'node20-compat.cjs'),
     resolve(import.meta.dirname ?? '', '../templates/node20-compat.cjs'),
-    resolve(process.resourcesPath ?? '', 'server/dist/node20-compat.cjs'),
-    resolve(process.resourcesPath ?? '', 'server/templates/node20-compat.cjs'),
+    resolve(resourcesPath, 'server/dist/node20-compat.cjs'),
+    resolve(resourcesPath, 'server/templates/node20-compat.cjs'),
     resolve(process.cwd(), 'server/templates/node20-compat.cjs'),
     resolve(process.cwd(), 'server/dist/node20-compat.cjs'),
   ].filter(Boolean)

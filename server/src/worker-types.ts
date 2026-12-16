@@ -51,6 +51,8 @@ export interface HandoffContext {
 }
 
 export interface WorkerRunRecord {
+  model?: { provider: string; id: string }
+  thinkingLevel?: string
   id: string
   prompt: string
   mode: WorkerMode
@@ -100,6 +102,7 @@ export interface WorkerResultEnvelope {
 }
 
 export interface WorkerTask {
+  tier?: 'standard' | 'advanced'
   id: string
   providerId: string
   providerName: string

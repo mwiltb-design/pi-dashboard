@@ -22,116 +22,12 @@ const DEFAULT_CONFIG: WorkerConfiguration = {
   defaultBounds: DEFAULT_BOUNDS,
 }
 
-const DEFAULT_ROUTER_MD = `# Worker Delegation Router (Level 1)
+const DEFAULT_ROUTER_MD = `# Global worker routing
 
-When delegating tasks, classify the task into one of the following roles and route according to the YAML configuration below:
-
-\`\`\`yaml
-routing_roles:
-  # --- SUB-PI: Planning & Small-to-Medium Tasks ---
-  planning:
-    provider: sub-pi
-    model: gpt 6 astro
-    effort: high
-    mode: research
-    description: "Deep reasoning across project context resulting in a step-by-step actionable plan"
-
-  quick-fix:
-    provider: sub-pi
-    model: gpt 6 Luna
-    effort: low
-    mode: implement
-    description: "Targeted bugfixes, small script edits, typos, quick single-file changes"
-
-  small-medium-implementation:
-    provider: sub-pi
-    model: gpt 6 Luna
-    effort: medium
-    mode: implement
-    description: "Focused feature additions, utility functions, small modules, and unit tests"
-
-  review-and-critique:
-    provider: sub-pi
-    model: gpt 6 Luna
-    effort: medium
-    mode: review
-    description: "Code audits, edge case checks, review of small-to-medium PRs and changes"
-
-  jev-specialized:
-    provider: sub-pi
-    model: typesafe/jev-1.13
-    provider_source: openrouter
-    effort: high
-    mode: implement
-    description: "Dedicated high-precision tasks requiring custom Jev workflow instructions"
-
-  # --- CODEX: Visual Design, HTML & Finished UI Products ---
-  ui-design-and-layout:
-    provider: codex-cli
-    model: gpt 6 Luna
-    effort: high
-    mode: implement
-    description: "HTML templates, CSS/Tailwind styling, UI component design, landing pages, visual presentation requiring taste"
-
-  # --- ANTIGRAVITY: Longest Tasks & Heavy Architectural Sweeps ---
-  deep-architecture:
-    provider: antigravity-cli
-    model: gemini 3.8 Flash
-    effort: high
-    mode: research
-    description: "System-level architecture, deep codebase-wide sweeps, data flow redesign"
-
-  heavy-implementation:
-    provider: antigravity-cli
-    model: gemini 3.8 Flash
-    effort: high
-    mode: implement
-    description: "Long-running tasks, extensive multi-file refactoring, large feature builds, and end-to-end verification"
-
-disabled_providers:
-  - claude-cli: "Never used"
-\`\`\`
-
-## Multi-Step Plan Lifecycle & Verification Loop
-When given a complex or multi-step objective:
-1. **Publish the Plan**: Call \`dashboard_publish_plan\` with a concise title and the sequence of steps. Assign roles (e.g. \`scout\`, \`coder\`, \`reviewer\`, \`scribe\`, \`engineer\`, \`jev\`) according to the routing rules. The plan and completion bar will appear live in the Workers tab.
-2. **Check for User Overrides**: Before delegating each step, call \`dashboard_get_plan\` to check if the user configured a custom CLI or model override on that step via the Workers tab graph.
-3. **Execute Sequentially**: Delegate each step with \`dashboard_delegate_worker\`.
-4. **Evaluate the Outcome**: Read the worker result, touched files, and test outputs, then call \`dashboard_evaluate_plan_step\`:
-   - \`approve\`: Step succeeded and matches the plan -> advance to the next step.
-   - \`reject\`: Step failed or introduced errors -> rerun with corrective feedback.
-   - \`modify\`: New discoveries require changing remaining steps -> call \`dashboard_amend_plan\` to update the remaining roadmap.
-
-## Role Definitions & Routing Guidelines
-
-### 1. Sub PI: Planning & Small-to-Medium Workhorses
-Sub PI handles the initial plan, quick turnarounds, and everyday tasks:
-* **\`planning\` (\`gpt 6 astro\`)**: Used strictly for analyzing the project and writing complete, step-by-step implementation plans (e.g. into \`upgrades/work/\`).
-* **\`quick-fix\` (\`gpt 6 Luna\`)**: Low-overhead edits, typos, and rapid 1-to-2 file patches.
-* **\`small-medium-implementation\` (\`gpt 6 Luna\`)**: Standard coding tasks, utilities, and tests that don't span the entire architecture.
-* **\`review-and-critique\` (\`gpt 6 Luna\`)**: Read-only audits checking for edge cases and logical consistency.
-* **\`jev-decision\` (\`openrouter/typesafe/jev-1.13\` via OpenRouter)**: High-speed System-One structured decision engine. Jev is non-generative (does not write prose or code blocks); it evaluates context and outputs programmatic Choice selection, binary Yes/No Noul decisions, or Rubric scoring in ~200ms. Ideal for verification verdicts, gatekeeping, and task routing. When delegating to Jev, formulate prompts with explicit options (e.g. Choices: [ACCEPT, REJECT, RETRY] or Yes/No) rather than free-form generation requests.
-
-### 2. Codex CLI: Design, Taste & Finished UI Products
-Codex is reserved **exclusively** for visual design and polished presentation:
-* **\`ui-design-and-layout\` (\`gpt 6 Luna\`)**: HTML files, styling, web layouts, visual components, dashboard interfaces, and any user-facing output requiring aesthetic taste and a finished visual feel. Codex is **not** used for backend architecture or raw business logic.
-
-### 3. Antigravity CLI: The Longest & Heaviest Tasks
-Antigravity handles heavy-duty, long-context engineering:
-* **\`deep-architecture\` (\`gemini 3.8 Flash\` - High Effort)**: Massive context sweeps across the entire repository to plan complex system redesigns.
-* **\`heavy-implementation\` (\`gemini 3.8 Flash\` - High Effort)**: The longest-running tasks, cross-cutting multi-file refactors, and complex builds requiring rigorous compiler checking (\`tsc --noEmit\`, \`npm test\`).
-
-### 4. Claude CLI
-* **Status**: **Never used**.
-
----
-
-## Core Safety Rules & System Tools
-1. **Strict Workspace Confinement**: All inspected, created, or modified files MUST stay within the active project directory. Never write outside the project workspace root.
-2. **Available Host CLIs**: Workers can invoke installed system tools when in \`implement\` mode:
-   * **GitHub CLI (\`gh\`)**: Inspect issues, PR diffs, and repo info.
-   * **ripgrep (\`rg\`)**: Fast codebase regex searches.
-   * **uv / npm / bun**: Package managers and test runner execution.
+System → Global worker models controls all projects. Never specify model IDs or effort.
+Sub-Pi handles routine implementation and tests. Codex handles review and complex planning.
+Use Antigravity for research and broad analysis. Reserve advanced tiers for hard work.
+Use the Multistep Board for Moderate, Complex and escalated work. Record criteria and evidence.
 `
 
 const DEFAULT_ANTIGRAVITY_MD = `# Antigravity CLI Guidelines (Level 2)
@@ -177,13 +73,6 @@ You are operating as a focused Sub PI worker executing a delegated task in a sep
 ## Working Principles:
 1. **Task Focus**: Stick strictly to the delegated task. Do not wander outside the scope of the prompt.
 2. **Keep Result Concise**: Primary Pi will receive your text output to incorporate into the main conversation. Keep your final summary direct and informative.
-3. **Using Jev (\`openrouter/typesafe/jev-1.13\`)**:
-   - Jev is a fast structured decision engine, NOT an autoregressive text generator.
-   - Do NOT ask Jev to write multi-paragraph code or explanatory prose.
-   - Supply context and ask a concrete typed question:
-     * **Choice**: Provide an explicit list of valid outcomes (e.g., \`Choices: [VALID, INVALID, NEEDS_REVISION]\`).
-     * **Noul**: Ask a direct yes/no evaluation question.
-     * **Score**: Define a numeric or rubric scale to evaluate against.
 `
 
 export class WorkerRulesService {
@@ -196,7 +85,7 @@ export class WorkerRulesService {
     this.rootDir = customRootDir ? resolve(customRootDir) : resolve(homedir(), '.pi-dashboard/workers')
     this.rulesDir = join(this.rootDir, 'rules')
     this.configFile = join(this.rootDir, 'config.json')
-    this.routerFile = join(this.rootDir, 'WORKERS.md')
+    this.routerFile = join(this.rootDir, 'ROUTING.md')
   }
 
   async initialize(): Promise<void> {
@@ -210,7 +99,7 @@ export class WorkerRulesService {
         await writeFile(this.configFile, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, 'utf8')
       }
 
-      // Seed WORKERS.md (Level 1)
+      // Seed ROUTING.md (Level 1)
       try {
         await stat(this.routerFile)
       } catch {
@@ -284,7 +173,7 @@ export class WorkerRulesService {
       rules.push({
         id: 'workers-router',
         title: 'Router & Dispatcher Rules (Level 1)',
-        fileName: 'WORKERS.md',
+        fileName: 'ROUTING.md',
         level: 1,
         content,
         updatedAt: routerStat.mtime.toISOString(),
@@ -293,7 +182,7 @@ export class WorkerRulesService {
       rules.push({
         id: 'workers-router',
         title: 'Router & Dispatcher Rules (Level 1)',
-        fileName: 'WORKERS.md',
+        fileName: 'ROUTING.md',
         level: 1,
         content: DEFAULT_ROUTER_MD,
         updatedAt: new Date().toISOString(),
@@ -349,11 +238,11 @@ export class WorkerRulesService {
     let fileName = ''
     let providerId: string | undefined
 
-    if (id === 'workers-router' || id === 'WORKERS.md') {
+    if (id === 'workers-router' || id === 'ROUTING.md') {
       targetPath = this.routerFile
       level = 1
       title = 'Router & Dispatcher Rules (Level 1)'
-      fileName = 'WORKERS.md'
+      fileName = 'ROUTING.md'
     } else {
       const cleanId = id.replace(/^rule-/, '').replace(/\.md$/, '')
       fileName = `${cleanId}.md`
@@ -380,7 +269,8 @@ export class WorkerRulesService {
     const cleanId = providerId.replace(/-cli$/, '')
     const targetFile = join(this.rulesDir, `${cleanId}.md`)
     try {
-      return (await readFile(targetFile, 'utf8')).trim()
+      const text = (await readFile(targetFile, 'utf8')).trim()
+      return text.startsWith('# Sub PI Guidelines') ? text.replace(/3\. \*\*Using Jev[\s\S]*?(?=\n#|$)/, '').trim() : text
     } catch {
       return ''
     }

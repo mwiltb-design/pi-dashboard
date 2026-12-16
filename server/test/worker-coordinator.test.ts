@@ -24,6 +24,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<voi
 test('WorkerCoordinator serializes simultaneous submissions and runs both in order', async () => {
   const root = await mkdtemp(join(tmpdir(), 'worker-coordinator-'))
   const releases = new Map<string, ReturnType<typeof deferred<WorkerRunOutput>>>()
+  let model = 'first-model'
   const started: string[] = []
   const adapter: WorkerAdapter = {
     provider: {
@@ -64,6 +65,7 @@ test('WorkerCoordinator serializes simultaneous submissions and runs both in ord
     rulesService: rules,
     bounds: { timeoutMs: 60_000, turnLimit: 5, resultLimitBytes: 4_096 },
     primaryDefaults: async () => ({}),
+    resolveSlot: async () => ({ model: { provider: 'fake', id: model } }),
   })
 
   try {
@@ -77,9 +79,12 @@ test('WorkerCoordinator serializes simultaneous submissions and runs both in ord
     assert.equal(started[0], first.id)
     assert.equal(coordinator.get(second.id)?.status, 'queued')
 
+    model = 'new-model'
     releases.get(first.id)?.resolve({ result: 'first done', resultTruncated: false, changedFiles: [] })
     await waitFor(() => started.length === 2)
     assert.deepEqual(started, [first.id, second.id])
+    assert.equal(coordinator.get(first.id)?.runs?.[0].model?.id, 'first-model')
+    assert.equal(coordinator.get(second.id)?.model?.id, 'new-model')
 
     releases.get(second.id)?.resolve({ result: 'second done', resultTruncated: false, changedFiles: [] })
     await waitFor(() => coordinator.get(second.id)?.status === 'completed')

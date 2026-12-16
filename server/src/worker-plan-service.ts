@@ -1,3 +1,4 @@
+import { route } from './worker-roster-service.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { mkdir } from 'node:fs/promises'
@@ -13,8 +14,8 @@ export interface PlanStep {
   stepIndex: number
   roleId: string
   providerId?: string
-  model?: string
-  thinkingLevel?: string
+  tier?: 'standard' | 'advanced'
+  criteria?: string
   title: string
   prompt: string
   status: 'pending' | 'running' | 'completed' | 'failed' | 'rejected'
@@ -36,8 +37,8 @@ export interface MultiStepPlan {
 export interface PlanStepInput {
   roleId?: string
   providerId?: string
-  model?: string
-  thinkingLevel?: string
+  tier?: 'standard' | 'advanced'
+  criteria?: string
   title: string
   prompt?: string
 }
@@ -57,6 +58,18 @@ export class WorkerPlanService extends EventEmitter {
         const parsed = JSON.parse(raw) as { plan: MultiStepPlan | null }
         if (parsed && parsed.plan && Array.isArray(parsed.plan.steps)) {
           this.plan = parsed.plan
+          for (const step of this.plan.steps) {
+            if (!step.tier && step.status !== 'completed') {
+              if (step.roleId === 'jev') {
+                step.roleId = 'reviewer'
+                step.status = 'pending'
+              }
+              Object.assign(step, route(step.roleId))
+              step.criteria = step.title
+              Reflect.deleteProperty(step, 'model')
+              Reflect.deleteProperty(step, 'thinkingLevel')
+            }
+          }
         }
       } catch (err) {
         console.error('Failed to load worker-plan.json:', err)
@@ -73,15 +86,14 @@ export class WorkerPlanService extends EventEmitter {
   }
 
   async publishPlan(title: string, steps: PlanStepInput[]): Promise<MultiStepPlan> {
+    if (this.plan?.steps.some(s => s.status === 'running')) throw new Error('Evaluate active work before publishing another plan')
     const planId = `plan-${Date.now()}`
     const now = new Date().toISOString()
 
     const planSteps: PlanStep[] = steps.map((s, index) => ({
       stepIndex: index + 1,
-      roleId: s.roleId || 'coder',
-      providerId: s.providerId,
-      model: s.model,
-      thinkingLevel: s.thinkingLevel,
+      ...route(s.roleId, s.providerId, s.tier),
+      criteria: s.criteria || s.title,
       title: s.title || `Step ${index + 1}`,
       prompt: s.prompt || s.title,
       status: 'pending',
@@ -112,11 +124,10 @@ export class WorkerPlanService extends EventEmitter {
     // Recompute overall plan status
     const allCompleted = this.plan.steps.every((s) => s.status === 'completed')
     const hasFailed = this.plan.steps.some((s) => s.status === 'failed' || s.status === 'rejected')
-    const hasRunning = this.plan.steps.some((s) => s.status === 'running')
 
     if (allCompleted) this.plan.status = 'completed'
     else if (hasFailed) this.plan.status = 'failed'
-    else if (hasRunning) this.plan.status = 'running'
+    else this.plan.status = 'running'
 
     await this.persist()
     this.emit('changed', this.snapshot())
@@ -125,16 +136,15 @@ export class WorkerPlanService extends EventEmitter {
 
   async overrideStep(
     stepIndex: number,
-    override: { roleId?: string; providerId?: string; model?: string; thinkingLevel?: string; prompt?: string; title?: string }
+    override: { roleId?: string; providerId?: string; tier?: string; criteria?: string; prompt?: string; title?: string }
   ): Promise<MultiStepPlan> {
     if (!this.plan) throw new Error('No active plan to override')
     const step = this.plan.steps.find((s) => s.stepIndex === stepIndex)
     if (!step) throw new Error(`Step ${stepIndex} not found in plan`)
 
-    if (override.roleId) step.roleId = override.roleId
-    if (override.providerId !== undefined) step.providerId = override.providerId || undefined
-    if (override.model !== undefined) step.model = override.model || undefined
-    if (override.thinkingLevel !== undefined) step.thinkingLevel = override.thinkingLevel || undefined
+    if (step.status === 'completed' || step.status === 'running') throw new Error('Step is locked')
+    Object.assign(step, override.roleId ? route(override.roleId) : route(step.roleId, override.providerId || step.providerId, override.tier || step.tier))
+    if (override.criteria) step.criteria = override.criteria
     if (override.prompt !== undefined) step.prompt = override.prompt
     if (override.title !== undefined) step.title = override.title
 
@@ -147,18 +157,20 @@ export class WorkerPlanService extends EventEmitter {
   async amendRemainingSteps(fromStepIndex: number, newSteps: PlanStepInput[]): Promise<MultiStepPlan> {
     if (!this.plan) throw new Error('No active plan to amend')
 
+    if (!Number.isInteger(fromStepIndex) || fromStepIndex < 1 || fromStepIndex > this.plan.steps.length + 1 ||
+        this.plan.steps.some(s => s.stepIndex >= fromStepIndex && (s.status === 'completed' || s.status === 'running')))
+      throw new Error('Only amend unfinished steps after evaluation')
     const keptSteps = this.plan.steps.filter((s) => s.stepIndex < fromStepIndex)
     const appendedSteps: PlanStep[] = newSteps.map((s, idx) => ({
       stepIndex: fromStepIndex + idx,
-      roleId: s.roleId || 'coder',
-      providerId: s.providerId,
-      model: s.model,
-      thinkingLevel: s.thinkingLevel,
+      ...route(s.roleId, s.providerId, s.tier),
+      criteria: s.criteria || s.title,
       title: s.title || `Step ${fromStepIndex + idx}`,
       prompt: s.prompt || s.title,
       status: 'pending',
     }))
 
+    this.plan.status = 'running'
     this.plan.steps = [...keptSteps, ...appendedSteps]
     this.plan.updatedAt = new Date().toISOString()
     await this.persist()

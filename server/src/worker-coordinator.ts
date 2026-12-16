@@ -52,6 +52,7 @@ export interface WorkerCoordinatorOptions {
   adapters: WorkerAdapter[]
   rulesService: WorkerRulesService
   bounds: WorkerBounds
+  resolveSlot?: (provider: string, tier?: string) => Promise<{ model: { provider: string; id: string }; thinkingLevel?: string }>
   primaryDefaults: () => Promise<{ model?: { provider: string; id: string }; thinkingLevel?: string }>
   workspace?: string
 }
@@ -362,6 +363,7 @@ export class WorkerCoordinator extends EventEmitter {
   }
 
   async start(input: {
+    tier?: 'standard' | 'advanced'
     providerId?: string
     mode?: string
     prompt?: string
@@ -403,6 +405,7 @@ export class WorkerCoordinator extends EventEmitter {
       const activeDuplicate = this.tasks.find((task) =>
         ['queued', 'starting', 'running'].includes(task.status) &&
         task.providerId === adapter.provider.id &&
+        (task.tier ?? 'standard') === (input.tier ?? 'standard') &&
         task.mode === mode &&
         task.prompt.trim() === prompt
       )
@@ -451,6 +454,7 @@ export class WorkerCoordinator extends EventEmitter {
         runs: [run],
         providerCapabilities: adapter.provider.capabilities,
         ...(input.submissionId ? { submissionId: input.submissionId } : {}),
+        tier: input.tier,
         ...(input.model ? { model: input.model } : {}),
         ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
       }
@@ -482,6 +486,11 @@ export class WorkerCoordinator extends EventEmitter {
       const config = await this.options.rulesService.loadConfig()
       if (config.providersEnabled[task.providerId] === false) throw new WorkerError(`Worker provider '${task.providerName}' is currently disabled`, 403)
       if (adapter.provider.status !== 'ready') throw new WorkerError(adapter.provider.statusLabel || `Worker '${task.providerName}' is not ready`, 409)
+      const previous = task.runs?.at(-1)
+      if (previous && !previous.model && task.model) {
+        previous.model = task.model
+        previous.thinkingLevel = task.thinkingLevel
+      }
       const previousRunId = task.currentRunId ?? task.runs?.at(-1)?.id ?? randomUUID()
       const native = !forceHandoff && Boolean(adapter.provider.capabilities?.continuation && task.sessionId)
       const handoff = native ? undefined : this.handoffFor(task, previousRunId)
@@ -657,6 +666,12 @@ export class WorkerCoordinator extends EventEmitter {
       run.timer.unref()
 
       const defaults = await this.options.primaryDefaults()
+      if (this.options.resolveSlot) {
+        const settings = await this.options.resolveSlot(task.providerId, task.tier)
+        if (run.cancelRequested) return
+        Object.assign(task, settings)
+        Object.assign(runRecord, settings)
+      }
       if (run.cancelRequested) return
       const ruleContext = await this.options.rulesService.getInjectedRulesForWorker(adapter.provider.id)
       if (run.cancelRequested) return

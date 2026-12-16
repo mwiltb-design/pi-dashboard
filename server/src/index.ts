@@ -39,10 +39,9 @@ import type { WorkerSupervisorConfig } from './worker-supervisor-types.js'
 import { ProjectService } from './project-service.js'
 import { ShortcutService } from './shortcut-service.js'
 import { RemoteAccessService } from './remote-access-service.js'
-import { WorkerRosterService, DEFAULT_ROLES } from './worker-roster-service.js'
+import { WorkerRosterService, route } from './worker-roster-service.js'
 import { WorkerPlanService } from './worker-plan-service.js'
 import { discoverAgyModels, discoverCodexModels } from './worker-model-discovery.js'
-import type { ModelDescriptor, WorkerProviderId } from './worker-roster-types.js'
 import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
@@ -215,7 +214,7 @@ function workerSupervisorConfig(): WorkerSupervisorConfig {
 }
 
 let workers = new WorkerSupervisorClient(workerSupervisorConfig())
-let workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
+const workerRoster = new WorkerRosterService(workerRules.rootDir)
 workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
 let workerPlan = new WorkerPlanService(join(projectDataDir, 'worker-plan.json'))
 workerPlan.on('changed', (plan) => broadcast({ type: 'worker_plan_changed', plan }))
@@ -368,8 +367,6 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
   plugins = new PluginService({ bundledRoot: pluginCodeRoot, stateRoot: pluginStateRoot, workspaceRoot: workspace, runtimeSocketRoot: pluginRuntimeSocketRoot, assetCapability: pluginAssetCapability, localRepositoryRoot: pluginLocalRepositoryRoot })
   activity = new ActivityStore(activityPath)
   workers = new WorkerSupervisorClient(workerSupervisorConfig())
-  workerRoster = new WorkerRosterService(join(projectDataDir, 'worker-roster.json'), join(projectDataDir, 'worker-models-catalog.json'))
-  workerRoster.on('changed', (roster) => broadcast({ type: 'worker_roster_changed', roster }))
   workerPlan = new WorkerPlanService(join(projectDataDir, 'worker-plan.json'))
   workerPlan.on('changed', (plan) => broadcast({ type: 'worker_plan_changed', plan }))
 
@@ -392,7 +389,6 @@ async function switchActiveWorkspace(targetWorkspace: string): Promise<{ workspa
     activity.initialize(),
     sessionArchive.initialize(),
     system.initialize(),
-    workerRoster.initialize(),
     workerPlan.initialize(),
     ...(enabledFeatures.has('plugins') ? [plugins.initialize()] : []),
     ...(enabledFeatures.has('workers') ? [workers.initialize()] : []),
@@ -686,31 +682,31 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     return
   }
 
-function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: string; id: string } | undefined {
-  if (rawModel && typeof rawModel === 'object' && typeof (rawModel as any).provider === 'string' && typeof (rawModel as any).id === 'string') {
-    return { provider: String((rawModel as any).provider), id: String((rawModel as any).id) }
+  async function dispatchWorker(body: Record<string, any>) {
+    const board = workerPlan
+    const plan = board.snapshot()
+    const step = body.stepIndex ? plan?.steps.find(s => s.stepIndex === body.stepIndex) : undefined
+    if (body.planId || body.stepIndex || (body.complexity && body.complexity !== 'routine')) {
+      if (!step || body.planId !== plan?.id) throw new WorkerError('Publish or retrieve the Multistep Board and supply planId and stepIndex.', 400)
+      if (step.status === 'completed' || step.status === 'running' || plan!.steps.some(s => s.stepIndex < step.stepIndex && s.status !== 'completed'))
+        throw new WorkerError('Evaluate the current step before proceeding.', 409)
+    }
+    const selected = step ? route(step.roleId, step.providerId, step.tier) : route(body.role, body.providerId, body.tier)
+    if (step && body.mode && selected.mode !== body.mode) throw new WorkerError('Mode differs from the board role. Retrieve the current plan before delegating.', 409)
+    try { workerRoster.resolve(selected.providerId, selected.tier) }
+    catch (error) { throw new WorkerError((error as Error).message, 409) }
+    const task = await workers.start({
+      providerId: selected.providerId, tier: selected.tier,
+      mode: step ? selected.mode : body.mode || selected.mode,
+      prompt: step ? [step.prompt, 'Acceptance: ' + step.criteria, body.prompt !== step.prompt ? body.prompt : ''].filter(Boolean).join('\n') : body.prompt,
+      bounds: body.bounds,
+      submissionId: body.submissionId,
+    })
+    if (step && board.snapshot()?.id === plan?.id) await board.updateStep(step.stepIndex, {
+      taskId: task.id, status: 'running', startedAt: new Date().toISOString(), finishedAt: undefined,
+    })
+    return task
   }
-  if (typeof rawModel === 'string' && rawModel.trim()) {
-    const modelStr = rawModel.trim()
-    if (modelStr === '(inherit)') return undefined
-    const targetProvider = providerId || 'sub-pi'
-    if (targetProvider === 'antigravity-cli') {
-      return { provider: 'antigravity', id: modelStr }
-    }
-    if (targetProvider === 'codex-cli') {
-      return { provider: 'openai', id: modelStr }
-    }
-    if (targetProvider === 'claude-cli') {
-      return { provider: 'anthropic', id: modelStr }
-    }
-    if (modelStr.includes('/')) {
-      const slashIndex = modelStr.indexOf('/')
-      return { provider: modelStr.slice(0, slashIndex), id: modelStr.slice(slashIndex + 1) }
-    }
-    return { provider: 'openai', id: modelStr }
-  }
-  return undefined
-}
 
   if (url.pathname.startsWith('/internal/workers/')) {
     const supplied = request.headers['x-pi-dashboard-worker-token']
@@ -723,28 +719,8 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     requireFeature('workers')
     if (request.method === 'POST' && url.pathname === '/internal/workers/tasks') {
       const body = await readJsonBody(request)
-      const roleLookup = typeof body.role === 'string' ? body.role : (typeof body.providerId === 'string' ? body.providerId : 'sub-pi')
-      const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
-      const targetProvider = (typeof body.providerId === 'string' && ['sub-pi', 'antigravity-cli', 'codex-cli', 'claude-cli'].includes(body.providerId))
-        ? body.providerId
-        : roleSettings.providerId
-      const targetModel = (typeof body.model === 'string' && body.model.trim())
-        ? parseWorkerModel(body.model, targetProvider)
-        : (roleSettings.model ? parseWorkerModel(roleSettings.model, targetProvider) : undefined)
-      const targetThinkingLevel = (typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim())
-        ? body.thinkingLevel.trim()
-        : roleSettings.thinkingLevel
-      const targetMode = typeof body.mode === 'string' ? body.mode : roleSettings.mode
-
-      json(response, 202, await workers.start({
-        providerId: targetProvider,
-        mode: targetMode,
-        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-        bounds: body.bounds && typeof body.bounds === 'object' ? body.bounds as any : undefined,
-        model: targetModel,
-        thinkingLevel: targetThinkingLevel,
-        submissionId: typeof body.submissionId === 'string' ? body.submissionId : undefined,
-      }))
+      if (!['routine', 'moderate', 'complex', 'escalated'].includes(String(body.complexity))) throw new WorkerError('Specify worker task complexity.')
+      json(response, 202, await dispatchWorker(body))
       return
     }
     if (request.method === 'GET' && url.pathname === '/internal/workers/tasks') {
@@ -805,7 +781,21 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     if (request.method === 'POST' && url.pathname === '/internal/plan/step') {
       const body = await readJsonBody(request)
       const stepIndex = Number(body.stepIndex)
-      const plan = await workerPlan.updateStep(stepIndex, body.update || {})
+      const board = workerPlan
+      const step = board.snapshot()?.steps.find(s => s.stepIndex === stepIndex)
+      const update = body.update as { taskId?: string; evaluation?: { verdict: 'approve' | 'reject' | 'modify'; notes: string } }
+      const evaluation = update?.evaluation
+      if (!step?.taskId || step.status !== 'running' || update?.taskId !== step.taskId ||
+          !evaluation?.notes?.trim() || !['approve','reject','modify'].includes(evaluation.verdict))
+        throw new WorkerError('Evaluate the linked task with a verdict and evidence.', 409)
+      const task = await workers.get(step.taskId)
+      if (!task || !['completed','failed','cancelled','timed-out','interrupted'].includes(task.status) ||
+          (evaluation.verdict === 'approve' && task.status !== 'completed'))
+        throw new WorkerError('Wait for a terminal task. Only completed work can be approved.', 409)
+      const plan = await board.updateStep(stepIndex, {
+        evaluation, status: evaluation.verdict === 'approve' ? 'completed' : evaluation.verdict === 'reject' ? 'failed' : 'pending',
+        finishedAt: new Date().toISOString(),
+      })
       json(response, 200, plan)
       return
     }
@@ -1364,28 +1354,7 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
 
   if (request.method === 'POST' && url.pathname === '/api/workers/tasks') {
     const body = await readJsonBody(request)
-    const roleLookup = typeof body.role === 'string' ? body.role : (typeof body.providerId === 'string' ? body.providerId : 'sub-pi')
-    const roleSettings = workerRoster.getExecutionSettingsForRole(roleLookup)
-    const targetProvider = (typeof body.providerId === 'string' && ['sub-pi', 'antigravity-cli', 'codex-cli', 'claude-cli'].includes(body.providerId))
-      ? body.providerId
-      : roleSettings.providerId
-    const targetModel = (typeof body.model === 'string' && body.model.trim())
-      ? parseWorkerModel(body.model, targetProvider)
-      : (roleSettings.model ? parseWorkerModel(roleSettings.model, targetProvider) : undefined)
-    const targetThinkingLevel = (typeof body.thinkingLevel === 'string' && body.thinkingLevel.trim())
-      ? body.thinkingLevel.trim()
-      : roleSettings.thinkingLevel
-    const targetMode = typeof body.mode === 'string' ? body.mode : roleSettings.mode
-
-    const task = await workers.start({
-      providerId: targetProvider,
-      mode: targetMode,
-      prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
-      bounds: body.bounds && typeof body.bounds === 'object' ? body.bounds as any : undefined,
-      model: targetModel,
-      thinkingLevel: targetThinkingLevel,
-      submissionId: typeof body.submissionId === 'string' ? body.submissionId : undefined,
-    })
+    const task = await dispatchWorker(body)
     record({ category: 'system', type: 'worker_task_started', severity: 'info', summary: `Started ${task.mode} task with ${task.providerName}`, sessionId: currentSessionId, data: { taskId: task.id, providerId: task.providerId, mode: task.mode } })
     json(response, 202, task)
     return
@@ -1653,78 +1622,20 @@ function parseWorkerModel(rawModel: unknown, providerId?: string): { provider: s
     }
     if (request.method === 'POST' && url.pathname === '/api/worker-roster') {
       const body = await readJsonBody(request)
-      const updated = await workerRoster.saveRoles(Array.isArray(body.roles) ? body.roles : [])
-      record({ category: 'system', type: 'worker_roster_updated', severity: 'info', summary: `Updated worker roster configuration (${updated.length} roles)`, sessionId: currentSessionId })
+      if (!Array.isArray(body.slots)) throw new WorkerError('Expected global model slots')
+      await workerRoster.saveSlots(body.slots)
       json(response, 200, workerRoster.snapshot())
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/worker-roster/custom-model') {
-      const body = await readJsonBody(request)
-      const catalog = await workerRoster.addCustomModel(
-        body.providerId,
-        String(body.modelId || ''),
-        typeof body.modelName === 'string' ? body.modelName : undefined
-      )
-      record({ category: 'system', type: 'worker_custom_model_added', severity: 'info', summary: `Added custom model "${body.modelId}" to provider "${body.providerId}"`, sessionId: currentSessionId })
-      json(response, 200, { catalog, snapshot: workerRoster.snapshot() })
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/worker-roster/scan') {
-      try {
-        const [models, agyModels, codexModels] = await Promise.all([
-          availableModels().catch(() => []),
-          discoverAgyModels().catch(() => []),
-          discoverCodexModels().catch(() => []),
-        ])
-
-        const subPiModels: ModelDescriptor[] = [
-          { id: '(inherit)', name: '(Inherit Primary Pi Model)', recommended: true },
-          { id: 'openrouter/typesafe/jev-1.13', name: 'Jev 1.13 (TypeSafe Decision Engine)' },
-          ...models.map((m) => ({ id: `${m.provider}/${m.id}`, name: `${m.name} (${m.provider})`, reasoningSupported: m.reasoning })),
-        ]
-
-        const agyDiscovered = agyModels.length > 0
-          ? agyModels
-          : models
-              .filter((m) => m.provider === 'google' || m.provider === 'gemini' || m.provider === 'antigravity')
-              .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
-
-        const piCodexModels = models
-          .filter((m) => m.provider === 'openai' || m.provider === 'openai-codex')
-          .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
-
-        const codexMergedMap = new Map<string, ModelDescriptor>()
-        for (const m of codexModels) codexMergedMap.set(m.id, m)
-        for (const m of piCodexModels) {
-          if (!codexMergedMap.has(m.id)) codexMergedMap.set(m.id, m)
-        }
-        const codexDiscovered = Array.from(codexMergedMap.values())
-
-        const claudeDiscovered = models
-          .filter((m) => m.provider === 'anthropic')
-          .map((m) => ({ id: m.id, name: m.name, reasoningSupported: m.reasoning }))
-
-        const discovered: Partial<Record<WorkerProviderId, ModelDescriptor[]>> = {
-          'sub-pi': subPiModels,
-          ...(agyDiscovered.length > 0 ? { 'antigravity-cli': agyDiscovered } : {}),
-          ...(codexDiscovered.length > 0 ? { 'codex-cli': codexDiscovered } : {}),
-          ...(claudeDiscovered.length > 0 ? { 'claude-cli': claudeDiscovered } : {}),
-        }
-
-        const snapshot = await workerRoster.scanAndUpdateModels(discovered)
-        record({ category: 'system', type: 'worker_models_scanned', severity: 'info', summary: `Scanned and refreshed worker model catalog (${subPiModels.length} Pi, ${agyDiscovered.length} Agy, ${codexDiscovered.length} Codex)`, sessionId: currentSessionId })
-        json(response, 200, snapshot)
-      } catch (err) {
-        console.error('Failed to scan models:', err)
-        const snapshot = await workerRoster.scanAndUpdateModels()
-        json(response, 200, snapshot)
-      }
-      return
-    }
-    if (request.method === 'POST' && url.pathname === '/api/worker-roster/reset') {
-      await workerRoster.saveRoles(DEFAULT_ROLES)
-      record({ category: 'system', type: 'worker_roster_reset', severity: 'info', summary: 'Reset worker roster configuration to defaults', sessionId: currentSessionId })
-      json(response, 200, workerRoster.snapshot())
+      const [models, agy, codex] = await Promise.all([
+        availableModels().catch(() => []), discoverAgyModels(), discoverCodexModels(),
+      ])
+      json(response, 200, await workerRoster.scanAndUpdateModels({
+        'sub-pi': models.map(m => ({ id: m.provider + '/' + m.id, name: m.name + ' (' + m.provider + ')', reasoningSupported: m.reasoning })),
+        'antigravity-cli': agy,
+        'codex-cli': codex,
+      }))
       return
     }
   }

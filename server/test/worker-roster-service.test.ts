@@ -3,72 +3,48 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { WorkerRosterService } from '../src/worker-roster-service.js'
+import { WorkerRosterService, route } from '../src/worker-roster-service.js'
+import { WorkerPlanService } from '../src/worker-plan-service.js'
 
-test('WorkerRosterService: loads defaults, saves overrides, and looks up role settings', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worker-roster-test-'))
-  const rosterPath = join(dir, 'worker-roster.json')
-  const catalogPath = join(dir, 'worker-catalog.json')
+test('global slots persist across projects, reject legacy choices and fail closed after removal', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'global-workers-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const service = new WorkerRosterService(root)
+  await service.initialize()
+  const slots = service.snapshot().slots
+  assert.equal(slots.length, 5)
+  assert.equal(route('coder').providerId, 'sub-pi')
+  assert.equal(route('planner').tier, 'advanced')
+  assert.throws(() => route('coder', 'sub-pi', 'advanced'))
+  assert.throws(() => route('jev'))
+  assert.throws(() => service.resolve('sub-pi'))
+  slots[0].model = 'provider/vendor/model'
+  await assert.rejects(service.saveSlots(slots))
+  await service.scanAndUpdateModels({ 'sub-pi': [{ id: slots[0].model, name: 'model' }] })
+  await service.saveSlots(slots)
+  const next = new WorkerRosterService(root)
+  await next.initialize()
+  assert.deepEqual(next.resolve('sub-pi').model, { provider: 'provider', id: 'vendor/model' })
+  await next.scanAndUpdateModels({ 'sub-pi': [] })
+  assert.throws(() => next.resolve('sub-pi'), /unavailable/)
+})
 
-  try {
-    const service = new WorkerRosterService(rosterPath, catalogPath)
-    await service.initialize()
-
-    const snapshot = service.snapshot()
-    assert.equal(snapshot.roles.length, 7)
-    assert.equal(snapshot.catalog.length, 4)
-
-    // Verify default roles
-    const planner = service.getRole('planner')
-    assert.ok(planner)
-    assert.equal(planner.providerId, 'antigravity-cli')
-    assert.equal(planner.model, 'gemini-4-argon-medium')
-    assert.equal(planner.thinkingLevel, 'medium')
-
-    const jev = service.getRole('jev')
-    assert.ok(jev)
-    assert.equal(jev.providerId, 'sub-pi')
-    assert.equal(jev.model, 'openrouter/typesafe/jev-1.13')
-    assert.equal(jev.thinkingLevel, 'none')
-
-    // Test execution settings resolution for a role
-    const coderSettings = service.getExecutionSettingsForRole('coder')
-    assert.equal(coderSettings.providerId, 'antigravity-cli')
-    assert.equal(coderSettings.model, 'gemini-3.8-flash-medium')
-    assert.equal(coderSettings.thinkingLevel, 'medium')
-    assert.equal(coderSettings.mode, 'implement')
-
-    // Add a custom model
-    await service.addCustomModel('antigravity-cli', 'gemini-future-pro', 'Gemini Future Pro')
-    const updatedCatalog = service.snapshot().catalog.find((c) => c.providerId === 'antigravity-cli')
-    assert.ok(updatedCatalog?.models.some((m) => m.id === 'gemini-future-pro'))
-
-    // Test scan and prune
-    await service.scanAndUpdateModels({
-      'antigravity-cli': [
-        { id: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)', reasoningSupported: true },
-      ],
-    })
-    const prunedCatalog = service.snapshot().catalog.find((c) => c.providerId === 'antigravity-cli')
-    // Discovered model is present
-    assert.ok(prunedCatalog?.models.some((m) => m.id === 'gemini-4-argon-high'))
-    // Custom model is preserved
-    assert.ok(prunedCatalog?.models.some((m) => m.id === 'gemini-future-pro'))
-    // Un-scanned older model is pruned
-    assert.ok(!prunedCatalog?.models.some((m) => m.id === 'gemini-3.8-flash-low'))
-
-    // Save updated roles
-    const modifiedRoles = snapshot.roles.map((r) =>
-      r.roleId === 'coder' ? { ...r, model: 'gpt-6-astra', thinkingLevel: 'high' as const } : r
-    )
-    await service.saveRoles(modifiedRoles)
-
-    const reloaded = new WorkerRosterService(rosterPath, catalogPath)
-    await reloaded.initialize()
-    const coderReloaded = reloaded.getRole('coder')
-    assert.equal(coderReloaded?.model, 'gpt-6-astra')
-    assert.equal(coderReloaded?.thinkingLevel, 'high')
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+test('board persists evidence, preserves accepted steps and supports correction', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'board-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'board.json')
+  const board = new WorkerPlanService(path)
+  const plan = await board.publishPlan('Goal', [{ title: 'Build', criteria: 'Pass tests' }, { title: 'Review', roleId: 'reviewer' }])
+  assert.equal(plan.steps[0].providerId, 'sub-pi')
+  assert.equal(plan.steps[1].providerId, 'codex-cli')
+  await board.updateStep(1, { status: 'completed', evaluation: { verdict: 'approve', notes: 'Passed' } })
+  await assert.rejects(board.amendRemainingSteps(1, []))
+  await assert.rejects(board.overrideStep(1, { roleId: 'planner' }))
+  await board.updateStep(2, { status: 'failed' })
+  await board.amendRemainingSteps(2, [{ title: 'Diagnose', roleId: 'reviewer', tier: 'advanced' }])
+  const resumed = new WorkerPlanService(path)
+  await resumed.initialize()
+  assert.equal(resumed.snapshot()?.steps[0].evaluation?.notes, 'Passed')
+  assert.equal(resumed.snapshot()?.steps[1].tier, 'advanced')
+  assert.equal(resumed.snapshot()?.status, 'running')
 })

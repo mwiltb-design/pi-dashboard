@@ -31,7 +31,7 @@ The Workers screen supports Sub-PI, Antigravity CLI, Codex CLI, and Claude CLI w
 - Native continuation for Codex CLI (thread ID) and Antigravity CLI (`--conversation` ID)
 - Clearly labeled saved-handoff continuation for providers without a verified native session (Sub-PI, Claude CLI)
 - Worker task continuation and status inspection directly from Chat via Pi tools (`dashboard_continue_worker_task`, `dashboard_get_worker_task`)
-- Antigravity CLI model selection (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.1-pro`) and configurable reasoning effort (`low`, `medium`, `high`)
+- Global worker slots in System select one Sub-Pi model and two tiers each for Codex and Antigravity. Antigravity effort is included in the CLI model ID.
 - Editable routing and provider rules under `~/.pi-dashboard/workers/`
 
 Sub-PI supports an enforceable 1-30 turn limit. All providers support a 1-30 minute Dashboard deadline and a 4-64 KB displayed result limit.

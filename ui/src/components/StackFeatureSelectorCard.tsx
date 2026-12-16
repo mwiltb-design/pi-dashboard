@@ -43,7 +43,7 @@ const PRESET_DEFINITIONS: Record<'basic' | 'developer' | 'business', {
     icon: '🏢',
     subtitle: 'Advanced: Full worker stack, Automations/Cron, and Business integrations.',
     features: ['chat', 'files', 'files-editor', 'sessions', 'skills', 'settings', 'plugins', 'terminal', 'workers', 'previewer', 'cron'],
-    providers: { 'sub-pi': true, 'antigravity-cli': true, 'codex-cli': true, 'claude-cli': true },
+    providers: { 'sub-pi': true, 'antigravity-cli': true, 'codex-cli': true, 'claude-cli': false },
     showRulesEditor: true,
   },
 }
@@ -289,20 +289,11 @@ export function StackFeatureSelectorCard() {
                 <label className="feature-checkbox">
                   <input
                     type="checkbox"
-                    checked={data.providersEnabled['claude-cli'] ?? false}
-                    onChange={() => handleToggleProvider('claude-cli')}
-                    disabled={busy}
-                  />
-                  <span><strong>Claude CLI</strong> — Anthropic Claude documentation & code review</span>
-                </label>
-                <label className="feature-checkbox">
-                  <input
-                    type="checkbox"
                     checked={data.showRulesEditor ?? true}
                     onChange={handleToggleRulesEditor}
                     disabled={busy}
                   />
-                  <span><strong>Rules & Router Markdown Editor</strong> — In-app WORKERS.md & Level 2 rule editor</span>
+                  <span><strong>Rules & Router Markdown Editor</strong> — In-app ROUTING.md & Level 2 rule editor</span>
                 </label>
               </div>
             )}

@@ -18,7 +18,8 @@ export async function discoverAgyModels(): Promise<ModelDescriptor[]> {
 
     const { stdout } = await execFileAsync(agyBin, ['models'], {
       encoding: 'utf8',
-      timeout: 8_000,
+      windowsHide: true,
+      timeout: 12_000,
       maxBuffer: 1024 * 1024,
     })
 
@@ -36,8 +37,7 @@ export async function discoverAgyModels(): Promise<ModelDescriptor[]> {
           discovered.push({
             id,
             name,
-            reasoningSupported: id.includes('high') || id.includes('medium') || id.includes('argon'),
-            recommended: id === 'gemini-3.8-flash-high' || id === 'gemini-4-argon-high',
+            reasoningSupported: false, // The CLI model ID already selects effort.
           })
         }
       }
@@ -65,7 +65,7 @@ export async function discoverCodexModels(): Promise<ModelDescriptor[]> {
     const discovered: ModelDescriptor[] = []
     for (const m of data.models) {
       const id = typeof m.slug === 'string' ? m.slug : (typeof m.id === 'string' ? m.id : '')
-      if (!id) continue
+      if (!id || m.visibility === 'hide') continue
       const name = typeof m.display_name === 'string' ? m.display_name : (typeof m.name === 'string' ? m.name : id)
       const reasoningLevels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : []
 
@@ -73,7 +73,7 @@ export async function discoverCodexModels(): Promise<ModelDescriptor[]> {
         id,
         name,
         reasoningSupported: reasoningLevels.length > 0,
-        recommended: id === 'gpt-6.1-sol' || id === 'gpt-6-astra',
+        efforts: reasoningLevels.map(level => String(level.effort)),
       })
     }
 

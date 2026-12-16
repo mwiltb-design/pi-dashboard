@@ -209,25 +209,28 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'dashboard_delegate_worker',
     label: 'Delegate to Worker',
-    description: 'Send one bounded task to an enabled worker provider (Sub PI, Antigravity CLI, Codex CLI, Claude CLI). Consult WORKERS.md rules for provider specialization. Returns a concise result envelope; Primary PI must review all findings and changes.',
-    promptSnippet: 'Delegate a narrow research, review, or implementation task to a specialized worker CLI',
+    description: 'Delegate a bounded task using global worker tiers. Verify results before acceptance.',
+    promptSnippet: 'Use the Multistep Board for Moderate, Complex and escalated work.',
     promptGuidelines: [
-      'Consult WORKERS.md routing rules when choosing which provider to delegate to (e.g. antigravity-cli for science/deep reasoning, codex-cli for fast code/tests, claude-cli for docs/critique, sub-pi for native Pi tasks).',
-      'Optionally specify model (e.g. "gemini-3.8-flash", "gpt-4o", "openrouter/model-name") and thinkingLevel ("low", "medium", "high") based on WORKERS.md rules.',
+      'Handle trivial work directly. For routine work use one Sub-Pi coder then check evidence. Ignore legacy model instructions.',
+      'Moderate changes require a short board with implementation and independent reviewer. Complex goals require a planner step first, then inspect its plan and amend remaining steps. Escalate difficult failures to a board with findings, advanced diagnosis, correction and verification.',
+      'Pass planId and stepIndex for every board task. The step determines role and tier. Request compact outcomes, changed files, checks and blockers. After recovery retrieve the board and check linked tasks before retrying.',
       'Workers execute sequentially in the background. If multiple tasks are delegated, they queue automatically.',
       'If a task returns status "still_running" or waitEnded: true, DO NOT resubmit the task. Use dashboard_get_worker_task with the taskId to check its progress.',
       'Use workers for narrow, bounded tasks with concrete deliverables.',
       'Review worker results and project changes yourself before presenting them as accepted.',
       'Do not delegate work that requires interactive user approval, credentials, or recursive worker delegation.',
-      'When delegating to Jev or using "openrouter/typesafe/jev-1.13": Jev is a high-speed System-One structured decision engine, NOT a free-form code generator. Frame prompts with concrete context and a structured decision question with explicit choices (e.g. Choices: [ACCEPT, REJECT, RETRY] or Yes/No) rather than asking for long code or prose.',
     ],
     parameters: Type.Object({
-      role: Type.Optional(Type.String({ description: 'Optional worker role from roster (e.g. "jev", "planner", "coder", "engineer", "scout", "reviewer", "scribe"). If set, providerId, model, and thinkingLevel are automatically resolved.' })),
+      complexity: Type.Union([Type.Literal('routine'), Type.Literal('moderate'), Type.Literal('complex'), Type.Literal('escalated')]),
+      planId: Type.Optional(Type.String()),
+      stepIndex: Type.Optional(Type.Integer({ minimum: 1 })),
+      role: Type.Optional(Type.String({ description: 'coder, engineer, scribe, planner, reviewer or scout' })),
+      tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       providerId: Type.Optional(Type.Union([
         Type.Literal('sub-pi'),
         Type.Literal('antigravity-cli'),
         Type.Literal('codex-cli'),
-        Type.Literal('claude-cli'),
       ], { description: 'Target worker provider. Defaults to sub-pi if omitted.' })),
       mode: Type.Union([
         Type.Literal('research'),
@@ -235,15 +238,13 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         Type.Literal('implement'),
       ], { description: 'Read-only research, read-only review, or project-writing implementation.' }),
       prompt: Type.String({ minLength: 1, maxLength: 12000, description: 'The complete bounded task and expected deliverable.' }),
-      model: Type.Optional(Type.String({ description: 'Optional model identifier to use for this task (e.g. "gemini-3.8-flash", "gpt-4o", "openrouter/typesafe/jev-1.13").' })),
-      thinkingLevel: Type.Optional(Type.String({ description: 'Optional reasoning effort level: low, medium, or high.' })),
       bounds: Type.Optional(Type.Object({
         turnLimit: Type.Optional(Type.Number({ minimum: 1, maximum: 30, description: 'Maximum turns (1-30)' })),
         timeoutMinutes: Type.Optional(Type.Number({ minimum: 1, maximum: 30, description: 'Maximum minutes (1-30)' })),
         resultLimitKb: Type.Optional(Type.Number({ minimum: 1, maximum: 64, description: 'Maximum result size in KB (1-64)' })),
       }, { description: 'Optional execution bounds override' })),
     }),
-    async execute(toolCallId, parameters, signal?: AbortSignal) {
+    async execute(toolCallId, parameters, signal?: AbortSignal): Promise<{ content: { type: 'text'; text: string }[]; details: Record<string, unknown>; isError: boolean }> {
       let id = ''
       let recoveredFromSubmissionError = false
       try {
@@ -253,8 +254,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
           mode: parameters.mode,
           prompt: parameters.prompt,
           submissionId: toolCallId,
-          ...(parameters.model ? { model: parameters.model } : {}),
-          ...(parameters.thinkingLevel ? { thinkingLevel: parameters.thinkingLevel } : {}),
+          complexity: parameters.complexity,
+          planId: parameters.planId,
+          stepIndex: parameters.stepIndex,
+          tier: parameters.tier,
           ...(parameters.bounds ? {
             bounds: {
               ...(parameters.bounds.turnLimit ? { turnLimit: parameters.bounds.turnLimit } : {}),
@@ -491,7 +494,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       taskId: Type.String({ minLength: 1, description: 'The task ID returned from dashboard_delegate_worker.' }),
       waitSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 300, description: 'Optional number of seconds to wait/poll for completion before returning current status (default 30, max 300).' })),
     }),
-    async execute(toolCallId, parameters, signal?: AbortSignal) {
+    async execute(toolCallId, parameters, signal?: AbortSignal): Promise<{ content: { type: 'text'; text: string }[]; details: Record<string, unknown>; isError: boolean }> {
       const requestedId = parameters.taskId.trim()
       try {
         let initial: Record<string, unknown>
@@ -574,12 +577,11 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'dashboard_publish_plan',
     label: 'Publish Multi-Step Plan',
-    description: 'Publish a multi-step execution plan for a complex objective. Displays live in the Workers tab plan graph with a task completion bar. Assign roles (e.g. "scout", "coder", "reviewer", "scribe", "engineer", "jev") based on WORKERS.md rules.',
-    promptSnippet: 'Publish a multi-step plan to the Workers tab graph before executing sequential worker tasks',
+    description: 'Publish a project Multistep Board for Moderate, Complex or escalated work.',
+    promptSnippet: 'Create the board before delegating Moderate or harder tasks.',
     promptGuidelines: [
-      'For complex multi-step objectives, call dashboard_publish_plan first so the plan outline and progress bar appear in the Workers tab.',
-      'Assign roles according to WORKERS.md (e.g. scout for reconnaissance, coder for implementation, reviewer for diff QA, scribe for documentation).',
-      'Users can configure or override the CLI/model for any step directly from the plan graph.',
+      'Resume existing work via dashboard_get_plan. Preserve accepted steps with dashboard_amend_plan. After each verdict proceed autonomously until final verification or a genuine blocker.',
+      'Default roles: Sub-Pi coder, engineer and scribe, Codex standard reviewer and advanced planner, Antigravity standard scout. Override with a provider and tier for advanced debugging or broad analysis.',
       'Execute each step sequentially with dashboard_delegate_worker, then evaluate the output with dashboard_evaluate_plan_step.',
     ],
     parameters: Type.Object({
@@ -587,7 +589,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       steps: Type.Array(Type.Object({
         title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
         prompt: Type.String({ description: 'Detailed instruction for the worker' }),
-        roleId: Type.Optional(Type.String({ description: 'Worker role from roster: "scout", "planner", "coder", "reviewer", "scribe", "engineer", "jev"' })),
+        roleId: Type.String({ description: 'coder, engineer, scribe, reviewer, scout or planner' }),
+        criteria: Type.String({ minLength: 1, description: 'Observable acceptance criteria' }),
+        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('antigravity-cli')])),
+        tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       }), { minItems: 1, maxItems: 20, description: 'Sequential steps for this plan' }),
     }),
     async execute(toolCallId, parameters) {
@@ -615,10 +620,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'dashboard_get_plan',
     label: 'Get Multi-Step Plan',
-    description: 'Retrieve the active multi-step plan, current step progress, and any user CLI/model overrides made from the Workers tab graph.',
+    description: 'Resume from the project board, including criteria, linked task IDs and Pi verdicts.',
     promptSnippet: 'Inspect active multi-step plan and step configuration before delegating',
     promptGuidelines: [
-      'Call this to check step statuses, user overrides (such as user-selected CLI or model for upcoming steps), or evaluation history.',
+      'Check task status before repeating work.',
     ],
     parameters: Type.Object({}),
     async execute() {
@@ -649,7 +654,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       'Inspect worker stdout, changed files, and validation results before recording a verdict.',
       'If approving: marks step as completed so the next step can proceed.',
       'If rejecting: explains what failed and provides clear corrective guidance.',
-      'If modifying: provide amendedSteps if the remaining plan should be updated based on new findings.',
+      'If modifying: call dashboard_amend_plan after the verdict if the remaining plan should be updated based on new findings.',
     ],
     parameters: Type.Object({
       stepIndex: Type.Number({ minimum: 1, description: '1-based index of the step being evaluated' }),
@@ -659,7 +664,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         Type.Literal('modify'),
       ], { description: 'Evaluation decision' }),
       notes: Type.String({ minLength: 1, maxLength: 4000, description: 'Pi\'s review findings, QA notes, or corrective instructions' }),
-      taskId: Type.Optional(Type.String({ description: 'The worker taskId that completed this step' })),
+      taskId: Type.String({ description: 'The linked worker taskId for this step' }),
     }),
     async execute(toolCallId, parameters) {
       try {
@@ -702,7 +707,10 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       steps: Type.Array(Type.Object({
         title: Type.String({ minLength: 1, description: 'Short step description or goal' }),
         prompt: Type.String({ description: 'Detailed instruction for the worker' }),
-        roleId: Type.Optional(Type.String({ description: 'Worker role from roster: "scout", "planner", "coder", "reviewer", "scribe", "engineer", "jev"' })),
+        roleId: Type.String({ description: 'coder, engineer, scribe, reviewer, scout or planner' }),
+        criteria: Type.String({ minLength: 1, description: 'Observable acceptance criteria' }),
+        providerId: Type.Optional(Type.Union([Type.Literal('sub-pi'), Type.Literal('codex-cli'), Type.Literal('antigravity-cli')])),
+        tier: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('advanced')])),
       }), { minItems: 1, maxItems: 20 }),
     }),
     async execute(toolCallId, parameters) {

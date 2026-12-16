@@ -12,8 +12,8 @@ export interface PlanStep {
   stepIndex: number
   roleId: string
   providerId?: WorkerProviderId
-  model?: string
-  thinkingLevel?: string
+  tier?: string
+  criteria?: string
   title: string
   prompt: string
   status: 'pending' | 'running' | 'completed' | 'failed' | 'rejected'
@@ -35,7 +35,7 @@ export interface MultiStepPlan {
 interface PlanGraphCardProps {
   tasks: WorkerTask[]
   onSelectTaskId: (taskId: string) => void
-  onStartTask: (input: { role?: string; providerId?: string; prompt: string; mode?: 'research' | 'review' | 'implement' }) => Promise<boolean>
+  onStartTask: (input: { planId: string; stepIndex: number; role?: string; providerId?: string; prompt: string; mode?: 'research' | 'review' | 'implement' }) => Promise<boolean>
 }
 
 const DEFAULT_TEMPLATES: Record<string, { title: string; steps: Array<{ roleId: WorkerRoleId; title: string; prompt: string }> }> = {
@@ -59,7 +59,7 @@ const DEFAULT_TEMPLATES: Record<string, { title: string; steps: Array<{ roleId: 
 export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphCardProps) {
   const { snapshot: rosterSnapshot } = useWorkerRoster()
   const roles = rosterSnapshot?.roles ?? []
-  const catalog = rosterSnapshot?.catalog ?? []
+
 
   const [plan, setPlan] = useState<MultiStepPlan | null>(null)
   const [loading, setLoading] = useState(false)
@@ -105,17 +105,17 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
     return {
       roleId: roleId as WorkerRoleId,
       name: roleId.charAt(0).toUpperCase() + roleId.slice(1),
-      icon: roleId === 'reviewer' || roleId === 'scribe' ? '⌥' : roleId === 'engineer' || roleId === 'jev' ? 'π' : '⚡',
-      providerId: (roleId === 'reviewer' || roleId === 'scribe' ? 'codex-cli' : roleId === 'engineer' || roleId === 'jev' ? 'sub-pi' : 'antigravity-cli') as WorkerProviderId,
-      model: '',
+      icon: '⚙',
+      providerId: (roleId === 'scout' ? 'antigravity-cli' : ['planner','reviewer'].includes(roleId) ? 'codex-cli' : 'sub-pi') as WorkerProviderId,
+      tier: roleId === 'planner' ? 'advanced' : 'standard',
       thinkingLevel: 'none' as const,
       description: '',
       mode: 'implement' as const,
     }
   }
 
-  // Handle user override on a specific step (role, provider, model, prompt, title)
-  const handleStepOverride = async (stepIndex: number, override: { roleId?: string; providerId?: string; model?: string; prompt?: string; title?: string }) => {
+  // Handle user override on a specific step (role, provider, tier, prompt, title)
+  const handleStepOverride = async (stepIndex: number, override: { roleId?: string; providerId?: string; tier?: string; prompt?: string; title?: string }) => {
     try {
       const res = await apiFetch(`/api/plan/step/${stepIndex}`, {
         method: 'PATCH',
@@ -129,6 +129,24 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
     } catch (err) {
       console.error('Failed to override step:', err)
     }
+  }
+
+  function slotPicker(step: PlanStep) {
+    const role = getRoleMeta(step.roleId)
+    return <div style={{ display: 'grid', gap: 5, minWidth: 0 }}>
+      <select aria-label={'Worker tier for step ' + step.stepIndex} disabled={['completed','running'].includes(step.status)}
+        style={{ maxWidth: '100%', fontSize: 11, padding: 4 }}
+        value={(step.providerId || role.providerId) + ':' + (step.tier || role.tier)}
+        onChange={e => {
+          const [providerId, tier] = e.target.value.split(':')
+          void handleStepOverride(step.stepIndex, { providerId, tier })
+        }}>
+        {rosterSnapshot?.slots.map(s => <option key={s.providerId + s.tier} value={s.providerId + ':' + s.tier}>
+          {s.providerId === 'sub-pi' ? 'Sub-Pi · workhorse' : (s.providerId === 'codex-cli' ? 'Codex' : 'Antigravity') + ' · ' + s.tier}
+        </option>)}
+      </select>
+      <small style={{ overflowWrap: 'anywhere' }}>Criteria · {step.criteria || step.title}</small>
+    </div>
   }
 
   const handleLoadTemplate = (templateKey: keyof typeof DEFAULT_TEMPLATES) => {
@@ -172,9 +190,10 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
         const firstStep = createdPlan.steps[0]
         if (firstStep) {
           await onStartTask({
+            planId: createdPlan.id, stepIndex: 1,
             role: firstStep.roleId,
             providerId: firstStep.providerId,
-            prompt: `[Multi-Step Plan: ${createdPlan.title} - Step 1/${createdPlan.steps.length}: ${firstStep.title}]\n\n${firstStep.prompt}`,
+            prompt: firstStep.prompt,
           })
         }
       }
@@ -379,7 +398,6 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                   <option value="reviewer">⌥ Reviewer (codex)</option>
                   <option value="scribe">⌥ Scribe (codex)</option>
                   <option value="engineer">π Engineer (sub-pi)</option>
-                  <option value="jev">π Jev (sub-pi)</option>
                 </select>
 
                 <input
@@ -592,8 +610,6 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
             const isRunning = step.status === 'running'
             const isFailed = step.status === 'failed' || step.status === 'rejected'
 
-            const currentProviderId: WorkerProviderId = (step.providerId as WorkerProviderId) || roleMeta.providerId
-            const availableModels = catalog.find((c) => c.providerId === currentProviderId)?.models ?? []
 
             const borderColor = isCompleted
               ? 'rgba(99, 230, 190, 0.5)'
@@ -711,7 +727,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                     </div>
                   )}
 
-                  {/* CLI and Model Picker Controls */}
+                  {/* Worker tier Controls */}
                   <div style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -723,7 +739,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
                       <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>Role:</span>
                       <select
-                        value={step.roleId}
+                        disabled={['completed','running'].includes(step.status)} value={step.roleId}
                         onChange={(e) => void handleStepOverride(step.stepIndex, { roleId: e.target.value })}
                         style={{
                           fontSize: '10px',
@@ -741,57 +757,10 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                         <option value="reviewer">⌥ Reviewer (review)</option>
                         <option value="scribe">⌥ Scribe (doc/qa)</option>
                         <option value="engineer">π Engineer (implement)</option>
-                        <option value="jev">π Jev (decision engine)</option>
                       </select>
                     </div>
 
-                    {/* CLI Provider Dropdown */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
-                      <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>CLI:</span>
-                      <select
-                        value={currentProviderId}
-                        onChange={(e) => void handleStepOverride(step.stepIndex, { providerId: e.target.value, model: '' })}
-                        style={{
-                          fontSize: '10px',
-                          padding: '2px 6px',
-                          background: '#0d1318',
-                          color: 'var(--text)',
-                          border: '1px solid var(--line)',
-                          borderRadius: '4px',
-                          maxWidth: '170px',
-                        }}
-                      >
-                        <option value="antigravity-cli">⚡ antigravity-cli</option>
-                        <option value="codex-cli">⌥ codex-cli</option>
-                        <option value="sub-pi">π sub-pi</option>
-                      </select>
-                    </div>
-
-                    {/* Model Picker Dropdown (Populated from live scanned catalog) */}
-                    {availableModels.length > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
-                        <span style={{ fontSize: '9.5px', color: 'var(--muted)' }}>Model:</span>
-                        <select
-                          value={step.model || roleMeta.model || availableModels[0]?.id || ''}
-                          onChange={(e) => void handleStepOverride(step.stepIndex, { model: e.target.value })}
-                          style={{
-                            fontSize: '9.5px',
-                            padding: '2px 6px',
-                            background: '#0d1318',
-                            color: 'var(--text)',
-                            border: '1px solid var(--line)',
-                            borderRadius: '4px',
-                            maxWidth: '170px',
-                          }}
-                        >
-                          {availableModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name || m.id}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
+                    {slotPicker(step)}
                   </div>
 
                   {/* Live progress and Task Inspection Link */}
@@ -847,9 +816,6 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
       {/* Step Details & Planned Prompt Inspector Modal */}
       {selectedStepForDetail && (() => {
         const currentStep = plan?.steps.find((s) => s.stepIndex === selectedStepForDetail.stepIndex) ?? selectedStepForDetail
-        const roleMeta = getRoleMeta(currentStep.roleId)
-        const currentProviderId: WorkerProviderId = (currentStep.providerId as WorkerProviderId) || roleMeta.providerId
-        const availableModels = catalog.find((c) => c.providerId === currentProviderId)?.models ?? []
         const isCompleted = currentStep.status === 'completed'
         const isRunning = currentStep.status === 'running'
         const isFailed = currentStep.status === 'failed' || currentStep.status === 'rejected'
@@ -966,7 +932,7 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                   <div>
                     <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>Worker Role</label>
                     <select
-                      value={currentStep.roleId}
+                      disabled={['completed','running'].includes(currentStep.status)} value={currentStep.roleId}
                       onChange={(e) => void handleStepOverride(currentStep.stepIndex, { roleId: e.target.value })}
                       style={{
                         width: '100%',
@@ -984,53 +950,10 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: PlanGraphC
                       <option value="reviewer">⌥ Reviewer (review)</option>
                       <option value="scribe">⌥ Scribe (doc/qa)</option>
                       <option value="engineer">π Engineer (implement)</option>
-                      <option value="jev">π Jev (decision engine)</option>
                     </select>
                   </div>
 
-                  <div>
-                    <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>CLI Provider</label>
-                    <select
-                      value={currentProviderId}
-                      onChange={(e) => void handleStepOverride(currentStep.stepIndex, { providerId: e.target.value, model: '' })}
-                      style={{
-                        width: '100%',
-                        fontSize: '11px',
-                        padding: '5px 8px',
-                        background: '#0d1318',
-                        color: 'var(--text)',
-                        border: '1px solid var(--line)',
-                        borderRadius: '5px',
-                      }}
-                    >
-                      <option value="antigravity-cli">⚡ antigravity-cli</option>
-                      <option value="codex-cli">⌥ codex-cli</option>
-                      <option value="sub-pi">π sub-pi</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '10px', color: 'var(--muted)', marginBottom: '4px' }}>Model</label>
-                    <select
-                      value={currentStep.model || roleMeta.model || availableModels[0]?.id || ''}
-                      onChange={(e) => void handleStepOverride(currentStep.stepIndex, { model: e.target.value })}
-                      style={{
-                        width: '100%',
-                        fontSize: '11px',
-                        padding: '5px 8px',
-                        background: '#0d1318',
-                        color: 'var(--text)',
-                        border: '1px solid var(--line)',
-                        borderRadius: '5px',
-                      }}
-                    >
-                      {availableModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name || m.id}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {slotPicker(currentStep)}
                 </div>
 
                 {/* Planned Prompt Section */}

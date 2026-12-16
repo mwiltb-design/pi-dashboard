@@ -220,7 +220,7 @@ export function WorkersBrowser({
             </div>
           </header>
           <div className="worker-provider-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-            {providers.map((provider) => {
+            {providers.filter(p => p.id !== 'claude-cli').map((provider) => {
               const isSubPi = provider.id === 'sub-pi'
               const mark = isSubPi ? 'π' : provider.id === 'antigravity-cli' ? '⚡' : provider.id === 'codex-cli' ? '⌥' : '✦'
 
@@ -304,14 +304,7 @@ export function WorkersBrowser({
             <PlanGraphCard
               tasks={workers.snapshot?.tasks ?? []}
               onSelectTaskId={(taskId) => workers.setSelectedId(taskId)}
-              onStartTask={async (input) => {
-                return workers.start({
-                  role: input.role,
-                  providerId: input.providerId || 'sub-pi',
-                  prompt: input.prompt,
-                  mode: input.mode || 'implement',
-                })
-              }}
+              onStartTask={workers.start}
             />
 
             {workers.error && <div className="form-error">{workers.error}</div>}
@@ -460,6 +453,7 @@ export function WorkersBrowser({
                           <div>
                             <span className="eyebrow">Task detail</span>
                             <h2>{selectedTask.providerName} · {selectedTask.mode}</h2>
+                            {selectedTask.model && <small>{selectedTask.model.id} {selectedTask.thinkingLevel}</small>}
                             <p>{selectedTask.prompt}</p>
                           </div>
                           <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>

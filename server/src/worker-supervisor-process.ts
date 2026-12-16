@@ -1,3 +1,4 @@
+import { WorkerRosterService } from './worker-roster-service.js'
 import { timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
@@ -27,6 +28,11 @@ const coordinator = new WorkerCoordinator({
   archivePath: config.archivePath,
   adapters: createWorkerAdapters(config),
   rulesService: rules,
+  async resolveSlot(provider, tier) {
+    const roster = new WorkerRosterService(rules.rootDir)
+    await roster.initialize()
+    return roster.resolve(provider, tier)
+  },
   bounds: config.bounds,
   primaryDefaults: async () => ({}),
   workspace: config.workspace,

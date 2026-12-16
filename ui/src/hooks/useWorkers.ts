@@ -168,13 +168,14 @@ export function useWorkers() {
   }, [snapshot?.activeTaskId, refresh])
 
   async function start(input: {
+    planId?: string
+    stepIndex?: number
     role?: string
     providerId?: string
     mode?: WorkerMode
     prompt: string
     bounds?: Partial<WorkerBounds>
-    model?: { provider: string; id: string }
-    thinkingLevel?: string
+    tier?: string
   }): Promise<boolean> {
     setBusy(true)
     try {

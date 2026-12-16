@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiFetch } from '../api'
 
-export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe' | 'jev'
+export type WorkerRoleId = 'planner' | 'coder' | 'engineer' | 'scout' | 'reviewer' | 'scribe'
 export type WorkerProviderId = 'antigravity-cli' | 'codex-cli' | 'claude-cli' | 'sub-pi'
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 
@@ -12,8 +12,7 @@ export interface WorkerRoleConfig {
   description: string
   mode: 'research' | 'review' | 'implement'
   providerId: WorkerProviderId
-  model: string
-  thinkingLevel: ReasoningEffort
+  tier: 'standard' | 'advanced'
 }
 
 export interface ModelDescriptor {
@@ -21,7 +20,7 @@ export interface ModelDescriptor {
   name: string
   recommended?: boolean
   reasoningSupported?: boolean
-  custom?: boolean
+  efforts?: string[]
 }
 
 export interface ProviderModelCatalog {
@@ -31,11 +30,18 @@ export interface ProviderModelCatalog {
 }
 
 export interface WorkerRosterSnapshot {
+  slots: WorkerSlot[]
   roles: WorkerRoleConfig[]
   catalog: ProviderModelCatalog[]
   lastScannedAt: string
 }
 
+export interface WorkerSlot {
+  providerId: WorkerProviderId
+  tier: 'standard' | 'advanced'
+  model: string
+  thinkingLevel: ReasoningEffort
+}
 export function useWorkerRoster() {
   const [snapshot, setSnapshot] = useState<WorkerRosterSnapshot | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
@@ -66,22 +72,23 @@ export function useWorkerRoster() {
     void fetchRoster()
   }, [fetchRoster])
 
-  const saveRoles = useCallback(async (roles: WorkerRoleConfig[]) => {
+  const saveSlots = useCallback(async (slots: WorkerSlot[]) => {
     try {
+      setError(null)
       setSaving(true)
       const res = await apiFetch('/api/worker-roster', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ roles }),
+        body: JSON.stringify({ slots }),
       })
       if (res.ok) {
         const data = (await res.json()) as WorkerRosterSnapshot
         setSnapshot(data)
-        setSuccessMessage('Worker roster saved successfully')
+        setSuccessMessage('Saved globally for every project')
         setTimeout(() => setSuccessMessage(null), 3000)
         return true
       }
-      setError('Failed to save worker roster')
+      setError((await res.json()).error || 'Unable to save worker models')
       return false
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error saving worker roster')
@@ -93,12 +100,13 @@ export function useWorkerRoster() {
 
   const scanModels = useCallback(async () => {
     try {
+      setError(null)
       setScanning(true)
       const res = await apiFetch('/api/worker-roster/scan', { method: 'POST' })
       if (res.ok) {
         const data = (await res.json()) as WorkerRosterSnapshot
         setSnapshot(data)
-        setSuccessMessage('Model catalog scanned and updated with Pi')
+        setSuccessMessage('Catalog refreshed. Check each provider below.')
         setTimeout(() => setSuccessMessage(null), 3500)
         return true
       }
@@ -112,63 +120,6 @@ export function useWorkerRoster() {
     }
   }, [])
 
-  const addCustomModel = useCallback(async (providerId: WorkerProviderId, modelId: string, modelName?: string) => {
-    try {
-      setSaving(true)
-      const res = await apiFetch('/api/worker-roster/custom-model', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ providerId, modelId, modelName }),
-      })
-      if (res.ok) {
-        const data = (await res.json()) as { snapshot: WorkerRosterSnapshot }
-        if (data.snapshot) setSnapshot(data.snapshot)
-        setSuccessMessage(`Custom model "${modelId}" added to catalog`)
-        setTimeout(() => setSuccessMessage(null), 3000)
-        return true
-      }
-      setError('Failed to add custom model')
-      return false
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error adding custom model')
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }, [])
 
-  const resetDefaults = useCallback(async () => {
-    try {
-      setSaving(true)
-      const res = await apiFetch('/api/worker-roster/reset', { method: 'POST' })
-      if (res.ok) {
-        const data = (await res.json()) as WorkerRosterSnapshot
-        setSnapshot(data)
-        setSuccessMessage('Worker roster reset to recommended defaults')
-        setTimeout(() => setSuccessMessage(null), 3000)
-        return true
-      }
-      setError('Failed to reset roster')
-      return false
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error resetting roster')
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }, [])
-
-  return {
-    snapshot,
-    loading,
-    scanning,
-    saving,
-    error,
-    successMessage,
-    fetchRoster,
-    saveRoles,
-    scanModels,
-    addCustomModel,
-    resetDefaults,
-  }
+  return { snapshot, loading, scanning, saving, error, successMessage, scanModels, saveSlots }
 }
