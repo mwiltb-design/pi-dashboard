@@ -23,7 +23,7 @@ Task states are `queued`, `starting`, `running`, `cancelling`, `completed`, `fai
 - One executing task per project data directory
 - 1-30 minute hard Dashboard deadline
 - 4-64 KB displayed result cap
-- 1-30 model turns for Sub-PI only
+- Sub-Pi turn budgets are 15 routine, 30 moderate, 60 complex and 90 escalated. Override from 1 to 90 with bounds.turnLimit on delegation or turnLimit on continuation. After a turn-limit failure inspect partial work before continuing. The next run gets a larger allowance up to 90 unless explicitly overridden.
 - Coalesced progress updates and bounded provider output
 
 External CLI activity events are not model-turn limits.

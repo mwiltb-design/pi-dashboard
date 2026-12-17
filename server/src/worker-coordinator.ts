@@ -46,6 +46,27 @@ export class WorkerError extends Error {
   }
 }
 
+const turnBudgets = { routine: 15, moderate: 30, complex: 60, escalated: 90 } as const
+
+export function subPiBudget(complexity: unknown, override?: unknown): number {
+  if (override !== undefined) {
+    if (typeof override !== 'number' || !Number.isInteger(override) || override < 1 || override > turnBudgets.escalated)
+      throw new WorkerError('Sub-Pi turn limit must be an integer from 1 to 90')
+    return override
+  }
+  if (complexity === 'moderate' || complexity === 'complex' || complexity === 'escalated') return turnBudgets[complexity]
+  return turnBudgets.routine
+}
+
+function continuationBudget(task: WorkerTask, override?: unknown) {
+  const current = task.bounds.turnLimit
+  if (task.providerId !== 'sub-pi') return current
+  if (override !== undefined) return subPiBudget(undefined, override)
+  if (task.status === 'failed' && /Sub PI reached the \d+-turn limit/i.test(task.error ?? ''))
+    return Object.values(turnBudgets).find(limit => limit > Math.max(current, turnBudgets.routine)) ?? turnBudgets.escalated
+  return current === 8 && !task.runs?.at(-1)?.turnLimit ? turnBudgets.routine : current
+}
+
 export interface WorkerCoordinatorOptions {
   storePath: string
   archivePath: string
@@ -369,6 +390,7 @@ export class WorkerCoordinator extends EventEmitter {
   }
 
   async start(input: {
+    complexity?: string
     tier?: 'standard' | 'advanced'
     reviewOf?: WorkerTask['reviewOf']
     providerId?: string
@@ -427,7 +449,7 @@ export class WorkerCoordinator extends EventEmitter {
       }
 
       const computedBounds: WorkerBounds = {
-        turnLimit: Math.min(30, Math.max(1, input.bounds?.turnLimit ?? config.defaultBounds.turnLimit ?? this.options.bounds.turnLimit)),
+        turnLimit: providerId === 'sub-pi' ? subPiBudget(input.complexity, input.bounds?.turnLimit) : Math.min(30, Math.max(1, input.bounds?.turnLimit ?? config.defaultBounds.turnLimit ?? this.options.bounds.turnLimit)),
         timeoutMs: Math.min(30 * 60_000, Math.max(60_000, input.bounds?.timeoutMs ?? config.defaultBounds.timeoutMs ?? this.options.bounds.timeoutMs)),
         resultLimitBytes: Math.min(64 * 1024, Math.max(1024, input.bounds?.resultLimitBytes ?? config.defaultBounds.resultLimitBytes ?? this.options.bounds.resultLimitBytes)),
       }
@@ -436,6 +458,7 @@ export class WorkerCoordinator extends EventEmitter {
       const runId = randomUUID()
       const run: WorkerRunRecord = {
         id: runId,
+        turnLimit: computedBounds.turnLimit,
         prompt,
         mode,
         status: 'queued',
@@ -477,7 +500,7 @@ export class WorkerCoordinator extends EventEmitter {
     })
   }
 
-  async continueTask(id: string, promptInput: string, requestedMode?: string, forceHandoff = false): Promise<WorkerTask> {
+  async continueTask(id: string, promptInput: string, requestedMode?: string, forceHandoff = false, turnLimit?: unknown): Promise<WorkerTask> {
     return this.serializeAdmission(async () => {
       if (this.shuttingDown) throw new WorkerError('The worker coordinator is shutting down', 503)
       const task = this.tasks.find((candidate) => candidate.id === id)
@@ -494,7 +517,9 @@ export class WorkerCoordinator extends EventEmitter {
       const config = await this.options.rulesService.loadConfig()
       if (config.providersEnabled[task.providerId] === false) throw new WorkerError(`Worker provider '${task.providerName}' is currently disabled`, 403)
       if (adapter.provider.status !== 'ready') throw new WorkerError(adapter.provider.statusLabel || `Worker '${task.providerName}' is not ready`, 409)
+      const nextLimit = continuationBudget(task, turnLimit)
       const previous = task.runs?.at(-1)
+      if (previous) previous.turnLimit ??= task.bounds.turnLimit
       if (previous && !previous.model && task.model) {
         previous.model = task.model
         previous.thinkingLevel = task.thinkingLevel
@@ -506,6 +531,7 @@ export class WorkerCoordinator extends EventEmitter {
       const runId = randomUUID()
       const run: WorkerRunRecord = {
         id: runId,
+        turnLimit: nextLimit,
         prompt,
         mode: task.mode,
         status: 'queued',
@@ -514,6 +540,7 @@ export class WorkerCoordinator extends EventEmitter {
         changedFiles: [],
         continuationKind: native ? 'native' : 'handoff',
       }
+      task.bounds = { ...task.bounds, turnLimit: nextLimit }
       task.runs = [...(task.runs ?? []), run]
       Object.assign(task, {
         currentRunId: runId,

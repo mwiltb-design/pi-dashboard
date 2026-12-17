@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { WorkerCoordinator } from '../src/worker-coordinator.js'
+import { WorkerCoordinator, subPiBudget } from '../src/worker-coordinator.js'
 import type { WorkerAdapter, WorkerRunHooks, WorkerRunInput, WorkerRunOutput } from '../src/worker-types.js'
 import type { WorkerRulesService } from '../src/worker-rules.js'
 
@@ -392,7 +392,7 @@ test('WorkerCoordinator records accurate cleanupOutcome on clean runtime timeout
     await coordinator.initialize()
     // 1. Clean timeout: adapter.cancel resolves cleanly
     const t1 = await coordinator.start({ providerId: 'fake', mode: 'research', prompt: 'hang 1' })
-    await waitFor(() => coordinator.get(t1.id)?.status === 'running')
+    await waitFor(() => coordinator.get(t1.id)?.status === 'running' && releases.has(t1.id))
     const activeRun1 = (coordinator as any).activeRun
     clearTimeout(activeRun1.timer)
     activeRun1.cancelRequested = true
@@ -413,7 +413,7 @@ test('WorkerCoordinator records accurate cleanupOutcome on clean runtime timeout
     // 2. Cleanup failure: adapter.cancel throws
     failCleanup = true
     const t2 = await coordinator.start({ providerId: 'fake', mode: 'research', prompt: 'hang 2' })
-    await waitFor(() => coordinator.get(t2.id)?.status === 'running')
+    await waitFor(() => coordinator.get(t2.id)?.status === 'running' && releases.has(t2.id))
     const activeRun2 = (coordinator as any).activeRun
     clearTimeout(activeRun2.timer)
     activeRun2.cancelRequested = true
@@ -439,4 +439,49 @@ test('WorkerCoordinator records accurate cleanupOutcome on clean runtime timeout
     await coordinator.shutdown()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('Sub-Pi uses complexity budgets and accepts bounded Pi overrides', () => {
+  assert.deepEqual(['routine','moderate','complex','escalated'].map(c => subPiBudget(c)), [15,30,60,90])
+  assert.equal(subPiBudget('complex', 12), 12)
+  assert.equal(subPiBudget('routine', 80), 80)
+  for (const bad of [0, -1, 91, 1.5, '15', NaN]) assert.throws(() => subPiBudget('routine', bad))
+})
+
+test('a saved eight-turn default does not restrict Sub-Pi, and continuation budgets preserve history', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'turn-budget-'))
+  const limits: number[] = []
+  const adapter: WorkerAdapter = {
+    provider: { id:'sub-pi', name:'Sub-Pi', description:'Test', kind:'external', status:'ready', statusLabel:'Ready', modes:['research'], enabled:true },
+    async run(input) {
+      limits.push(input.bounds.turnLimit)
+      if (limits.length <= 2) throw new Error('Sub PI reached the ' + input.bounds.turnLimit + '-turn limit')
+      return { result:'checked', resultTruncated:false, changedFiles:[] }
+    },
+    async cancel() {},
+  }
+  const bounds = { turnLimit:8, timeoutMs:600000, resultLimitBytes:12288 }
+  const rulesService = {
+    async initialize() {}, async loadConfig() { return { providersEnabled:{}, defaultBounds:bounds } },
+    async getInjectedRulesForWorker() { return '' },
+  } as unknown as WorkerRulesService
+  const manager = new WorkerCoordinator({
+    storePath:join(root,'tasks.json'), archivePath:join(root,'archive.json'), adapters:[adapter],
+    rulesService, bounds, primaryDefaults:async () => ({}),
+  })
+  t.after(async () => { await manager.shutdown(); await rm(root,{recursive:true,force:true}) })
+  await manager.initialize()
+  const {id} = await manager.start({providerId:'sub-pi', mode:'research', prompt:'inspect', complexity:'moderate'})
+  await waitFor(() => manager.get(id)?.status === 'failed')
+  await manager.continueTask(id,'inspect remaining files')
+  await waitFor(() => manager.get(id)?.status === 'failed' && limits.length === 2)
+  await assert.rejects(manager.continueTask(id,'bad limit',undefined,false,91))
+  await manager.continueTask(id,'verify',undefined,false,85)
+  await waitFor(() => manager.get(id)?.status === 'completed')
+  assert.deepEqual(limits,[30,60,85])
+  assert.deepEqual(manager.get(id)?.runs?.map(r => r.turnLimit),limits)
+  assert.deepEqual(manager.get(id)?.bounds,{...bounds,turnLimit:85})
+  const routine = await manager.start({providerId:'sub-pi',mode:'research',prompt:'routine'})
+  await waitFor(() => manager.get(routine.id)?.status === 'completed')
+  assert.equal(limits.at(-1),15)
 })

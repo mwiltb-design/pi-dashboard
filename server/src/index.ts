@@ -33,7 +33,7 @@ import { SystemError, SystemService, THINKING_LEVELS } from './system-service.js
 import { ToolService } from './tool-service.js'
 import { WorkerRulesService } from './worker-rules.js'
 import { WorkerConsoleSession } from './worker-console-session.js'
-import { WorkerError } from './worker-coordinator.js'
+import { WorkerError, subPiBudget } from './worker-coordinator.js'
 import { WorkerSupervisorClient } from './worker-supervisor-client.js'
 import type { WorkerSupervisorConfig } from './worker-supervisor-types.js'
 import { ProjectService } from './project-service.js'
@@ -188,7 +188,7 @@ const providerLogin = new ProviderLoginSession()
 const workerConsoleSession = new WorkerConsoleSession()
 const workerRules = new WorkerRulesService()
 const workerBounds = {
-  turnLimit: positiveLimit(process.env.PI_DASHBOARD_WORKER_TURN_LIMIT, 8, 1),
+  turnLimit: positiveLimit(process.env.PI_DASHBOARD_WORKER_TURN_LIMIT, 15, 1),
   timeoutMs: positiveLimit(process.env.PI_DASHBOARD_WORKER_TIMEOUT_MS, 10 * 60_000, 60_000),
   resultLimitBytes: positiveLimit(process.env.PI_DASHBOARD_WORKER_RESULT_LIMIT_BYTES, 12 * 1024, 1024),
 }
@@ -682,13 +682,24 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     return
   }
 
+  async function currentBoard() {
+    const board = workerPlan
+    const running = board.snapshot()?.steps.find(s => s.status === 'running' && s.taskId)
+    if (running?.taskId && enabledFeatures.has('workers')) {
+      const task = await workers.progress(running.taskId)
+      if (board !== workerPlan) throw new WorkerError('Project changed while reading the board.', 409)
+      if (task) await board.syncTask(task)
+    }
+    return board.snapshot()
+  }
+
   async function dispatchWorker(body: Record<string, any>) {
     const board = workerPlan
-    const plan = board.snapshot()
+    const plan = body.stepIndex ? await currentBoard() : board.snapshot()
     const step = body.stepIndex ? plan?.steps.find(s => s.stepIndex === body.stepIndex) : undefined
     if (body.planId || body.stepIndex || (body.complexity && body.complexity !== 'routine')) {
       if (!step || body.planId !== plan?.id) throw new WorkerError('Publish or retrieve the Multistep Board and supply planId and stepIndex.', 400)
-      if (step.status === 'completed' || step.status === 'running' || plan!.steps.some(s => s.stepIndex < step.stepIndex && s.status !== 'completed'))
+      if (step.status === 'completed' || step.status === 'running' || step.status === 'awaiting-pi' || plan!.steps.some(s => s.stepIndex < step.stepIndex && s.status !== 'completed'))
         throw new WorkerError('Evaluate the current step before proceeding.', 409)
     }
     if (body.complexity === 'complex' && plan?.complexity !== 'complex')
@@ -713,11 +724,13 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       providerId: selected.providerId, tier: selected.tier,
       mode: selected.mode, reviewOf: step?.reviewOf,
       prompt: step ? [step.prompt, 'Acceptance: ' + step.criteria, body.prompt !== step.prompt ? body.prompt : ''].filter(Boolean).join('\n') : body.prompt,
-      bounds: body.bounds,
+      bounds: selected.providerId === 'sub-pi'
+        ? { ...body.bounds, turnLimit: subPiBudget(step ? plan?.complexity : body.complexity, body.bounds?.turnLimit) }
+        : body.bounds,
       submissionId: body.submissionId,
     })
     if (step && board.snapshot()?.id === plan?.id) await board.updateStep(step.stepIndex, {
-      providerId: selected.providerId, tier: selected.tier, taskId: task.id, status: 'running', startedAt: new Date().toISOString(), finishedAt: undefined,
+      providerId: selected.providerId, tier: selected.tier, taskId: task.id, runId: task.currentRunId, failure: undefined, evaluation: undefined, status: 'running', startedAt: new Date().toISOString(), finishedAt: undefined,
     })
     return task
   }
@@ -750,19 +763,24 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     }
     const internalTaskMatch = url.pathname.match(/^\/internal\/workers\/tasks\/([^/]+)$/)
     if (request.method === 'GET' && internalTaskMatch) {
+      const board = workerPlan
       const task = await workers.get(decodeURIComponent(internalTaskMatch[1]))
+      if (task) await board.syncTask(task)
       json(response, task ? 200 : 404, task ?? { error: 'Worker task not found' })
       return
     }
     const internalContinueMatch = url.pathname.match(/^\/internal\/workers\/tasks\/([^/]+)\/continue$/)
     if (request.method === 'POST' && internalContinueMatch) {
       const body = await readJsonBody(request)
+      const board = workerPlan
       const task = await workers.continueTask(
         decodeURIComponent(internalContinueMatch[1]),
         typeof body.prompt === 'string' ? body.prompt : '',
         typeof body.mode === 'string' ? body.mode : undefined,
         body.forceHandoff === true,
+        body.turnLimit,
       )
+      await board.syncTask(task, true)
       json(response, 202, task)
       return
     }
@@ -780,13 +798,14 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       return
     }
     if (request.method === 'GET' && url.pathname === '/internal/plan') {
-      json(response, 200, workerPlan.snapshot())
+      json(response, 200, await currentBoard())
       return
     }
     if (request.method === 'POST' && url.pathname === '/internal/plan') {
       const body = await readJsonBody(request)
       const steps = Array.isArray(body.steps) ? body.steps : []
       const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
+      await currentBoard()
       const plan = await workerPlan.publishPlan(title, steps, body.complexity)
       record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Pi published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
       json(response, 200, plan)
@@ -808,14 +827,15 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
         }))
         return
       }
-      if (!step?.taskId || step.status !== 'running' || update?.taskId !== step.taskId ||
+      if (!step?.taskId || !['running','awaiting-pi','failed'].includes(step.status) || update?.taskId !== step.taskId ||
           !evaluation?.notes?.trim() || !['approve','reject','modify'].includes(evaluation.verdict))
         throw new WorkerError('Evaluate the linked task with a verdict and evidence.', 409)
       const task = await workers.get(step.taskId)
-      if (!task || !['completed','failed','cancelled','timed-out','interrupted'].includes(task.status) ||
+      if (!task || (step.runId && task.currentRunId !== step.runId) || !['completed','failed','cancelled','timed-out','interrupted'].includes(task.status) ||
           (evaluation.verdict === 'approve' && task.status !== 'completed'))
         throw new WorkerError('Wait for a terminal task. Only completed work can be approved.', 409)
       const plan = await board.updateStep(stepIndex, {
+        failure: evaluation.verdict === 'reject' ? task.error : undefined,
         providerId: task.providerId, modelId: task.model?.id, evaluation, status: evaluation.verdict === 'approve' ? 'completed' : evaluation.verdict === 'reject' ? 'failed' : 'pending',
         finishedAt: new Date().toISOString(),
       })
@@ -826,6 +846,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       const body = await readJsonBody(request)
       const fromStepIndex = Number(body.fromStepIndex)
       const steps = Array.isArray(body.steps) ? body.steps : []
+      await currentBoard()
       const plan = await workerPlan.amendRemainingSteps(fromStepIndex, steps)
       json(response, 200, plan)
       return
@@ -1462,12 +1483,15 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
   const workerContinueMatch = url.pathname.match(/^\/api\/workers\/tasks\/([^/]+)\/continue$/)
   if (request.method === 'POST' && workerContinueMatch) {
     const body = await readJsonBody(request)
+    const board = workerPlan
     const task = await workers.continueTask(
       decodeURIComponent(workerContinueMatch[1]),
       typeof body.prompt === 'string' ? body.prompt : '',
       typeof body.mode === 'string' ? body.mode : undefined,
       body.forceHandoff === true,
+      body.turnLimit,
     )
+    await board.syncTask(task, true)
     record({ category: 'system', type: 'worker_task_continued', severity: 'info', summary: `Continued ${task.providerName} task`, sessionId: task.sessionId, data: { taskId: task.id, runId: task.currentRunId ?? '' } })
     json(response, 202, task)
     return
@@ -1609,13 +1633,14 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 
   if (url.pathname.startsWith('/api/plan')) {
     if (request.method === 'GET' && url.pathname === '/api/plan') {
-      json(response, 200, workerPlan.snapshot())
+      json(response, 200, await currentBoard())
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/plan') {
       const body = await readJsonBody(request)
       const steps = Array.isArray(body.steps) ? body.steps : []
       const title = typeof body.title === 'string' ? body.title : 'Multi-Step Execution Plan'
+      await currentBoard()
       const plan = await workerPlan.publishPlan(title, steps, body.complexity)
       record({ category: 'system', type: 'worker_plan_published', severity: 'info', summary: `Published plan "${plan.title}" (${plan.steps.length} steps)`, sessionId: currentSessionId })
       json(response, 200, plan)
@@ -1625,6 +1650,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     if (request.method === 'PATCH' && stepOverrideMatch) {
       const stepIndex = Number(stepOverrideMatch[1])
       const body = await readJsonBody(request)
+      await currentBoard()
       const plan = await workerPlan.overrideStep(stepIndex, body)
       record({ category: 'system', type: 'worker_plan_step_overridden', severity: 'info', summary: `Configured step ${stepIndex} in plan`, sessionId: currentSessionId })
       json(response, 200, plan)

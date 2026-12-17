@@ -60,14 +60,19 @@ async function dispatch(request: SupervisorRequest): Promise<unknown> {
       return { ok: true }
     case 'providers': return coordinator.providers()
     case 'snapshot': return coordinator.snapshot()
-    case 'get': return coordinator.get(String(params.id ?? ''))
+    case 'get': {
+      const task = coordinator.get(String(params.id ?? ''))
+      if (!task || !params.progressOnly) return task
+      const { id, currentRunId, status, startedAt, finishedAt, error } = task
+      return { id, currentRunId, status, startedAt, finishedAt, error }
+    }
     case 'getBySubmissionId': return coordinator.getBySubmissionId(String(params.submissionId ?? ''))
     case 'getArchivedTasks': return coordinator.getArchivedTasks()
     case 'archiveTask': return coordinator.archiveTask(String(params.id ?? ''))
     case 'archiveAllCompleted': return coordinator.archiveAllCompleted()
     case 'restoreTask': return coordinator.restoreTask(String(params.id ?? ''))
     case 'start': return coordinator.start(params)
-    case 'continueTask': return coordinator.continueTask(String(params.id ?? ''), String(params.prompt ?? ''), typeof params.mode === 'string' ? params.mode : undefined, params.forceHandoff === true)
+    case 'continueTask': return coordinator.continueTask(String(params.id ?? ''), String(params.prompt ?? ''), typeof params.mode === 'string' ? params.mode : undefined, params.forceHandoff === true, params.turnLimit)
     case 'cancel': return coordinator.cancel(String(params.id ?? ''))
     case 'changes': return coordinator.changes(String(params.id ?? ''), typeof params.runId === 'string' ? params.runId : undefined)
     case 'updateConfig':

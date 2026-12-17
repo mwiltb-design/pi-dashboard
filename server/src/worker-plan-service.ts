@@ -1,3 +1,4 @@
+import type { WorkerTask } from './worker-types.js'
 import type { Family, TaskType } from './worker-roster-types.js'
 import { familyOf, independent, taskMode } from './worker-roster-service.js'
 import { existsSync, readFileSync } from 'node:fs'
@@ -22,7 +23,9 @@ export interface PlanStep {
   criteria?: string
   title: string
   prompt: string
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'rejected'
+  status: 'pending' | 'running' | 'awaiting-pi' | 'completed' | 'failed' | 'rejected'
+  runId?: string
+  failure?: string
   taskId?: string
   evaluation?: PlanStepEvaluation
   startedAt?: string
@@ -92,10 +95,32 @@ export class WorkerPlanService extends EventEmitter {
     }
   }
 
+  async syncTask(task: Pick<WorkerTask, 'id' | 'currentRunId' | 'status' | 'error' | 'finishedAt' | 'startedAt'>, continued = false) {
+    const step = this.plan?.steps.find(s => s.taskId === task.id && s.status !== 'completed')
+    if (!step) return
+    if (continued) {
+      await this.updateStep(step.stepIndex, {
+        status: 'running', runId: task.currentRunId, evaluation: undefined, failure: undefined,
+        startedAt: task.startedAt, finishedAt: undefined,
+      })
+      return
+    }
+    // A delayed poll from an earlier attempt must not overwrite a continuation.
+    if (step.status !== 'running' || (step.runId && task.currentRunId !== step.runId)) return
+    if (!['failed', 'cancelled', 'timed-out', 'interrupted', 'completed'].includes(task.status)) return
+    const success = task.status === 'completed'
+    await this.updateStep(step.stepIndex, {
+      status: success ? 'awaiting-pi' : 'failed',
+      runId: task.currentRunId,
+      failure: success ? undefined : (task.error || task.status).slice(0, 500),
+      finishedAt: task.finishedAt ?? new Date().toISOString(),
+    })
+  }
+
   async publishPlan(title: string, steps: PlanStepInput[], complexity: unknown = 'moderate'): Promise<MultiStepPlan> {
     if (complexity !== 'moderate' && complexity !== 'complex' && complexity !== 'escalated') throw new Error('Invalid complexity')
     if (!steps.length) throw new Error('A board needs at least one objective')
-    if (this.plan?.steps.some(s => s.status === 'running')) throw new Error('Evaluate active work before publishing another plan')
+    if (this.plan?.steps.some(s => s.status === 'running' || s.status === 'awaiting-pi')) throw new Error('Evaluate active work before publishing another plan')
     for (const s of steps) taskMode(s.taskType ?? 'implement')
     const planId = `plan-${Date.now()}`
     const now = new Date().toISOString()
@@ -183,7 +208,7 @@ export class WorkerPlanService extends EventEmitter {
     const step = this.plan.steps.find((s) => s.stepIndex === stepIndex)
     if (!step) throw new Error(`Step ${stepIndex} not found in plan`)
 
-    if (step.status === 'completed' || step.status === 'running') throw new Error('Step is locked')
+    if (step.status === 'completed' || step.status === 'running' || step.status === 'awaiting-pi') throw new Error('Step is locked')
     if (override.taskType) {
       taskMode(override.taskType)
       if (step.reviewOf && override.taskType !== 'review') throw new Error('Independent review required')
@@ -209,7 +234,7 @@ export class WorkerPlanService extends EventEmitter {
     if (!this.plan) throw new Error('No active plan to amend')
 
     if (!Number.isInteger(fromStepIndex) || fromStepIndex < 1 || fromStepIndex > this.plan.steps.length + 1 ||
-        this.plan.steps.some(s => s.stepIndex >= fromStepIndex && (s.status === 'completed' || s.status === 'running')))
+        this.plan.steps.some(s => s.stepIndex >= fromStepIndex && (s.status === 'completed' || s.status === 'running' || s.status === 'awaiting-pi')))
       throw new Error('Only amend unfinished steps after evaluation')
     for (const s of newSteps) taskMode(s.taskType ?? 'implement')
     const keptSteps = this.plan.steps.filter((s) => s.stepIndex < fromStepIndex)

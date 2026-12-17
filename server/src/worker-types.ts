@@ -51,6 +51,7 @@ export interface HandoffContext {
 }
 
 export interface WorkerRunRecord {
+  turnLimit?: number
   model?: { provider: string; id: string }
   thinkingLevel?: string
   id: string

@@ -34,4 +34,4 @@ The Workers screen supports Sub-PI, Antigravity CLI, Codex CLI, and Claude CLI w
 - Global worker slots in System select one Sub-Pi model and two tiers each for Codex and Antigravity. Antigravity effort is included in the CLI model ID.
 - Editable routing and provider rules under `~/.pi-dashboard/workers/`
 
-Sub-PI supports an enforceable 1-30 turn limit. All providers support a 1-30 minute Dashboard deadline and a 4-64 KB displayed result limit.
+Sub-Pi allows 1–90 turns per run. Defaults are 15 for routine, 30 for moderate, 60 for complex and 90 for escalated tasks. All providers support a 1-30 minute Dashboard deadline and a 4-64 KB displayed result limit.

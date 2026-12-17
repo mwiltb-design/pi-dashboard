@@ -15,3 +15,9 @@ The project board stores objectives, task types and worker choices. Use dashboar
 ## Dynamic routing update
 
 Keep the five saved selections and add optional Claude slots. Respect provider availability and soft preferences, favor Antigravity for web research, and let Pi choose at dispatch. Use Research, Plan, Implement and Review objectives. Moderate and escalated work use Pi verification. Complex work requires a different model family before final acceptance. Match the System settings and plan controls to dashboard styles. Test migration, routing, review gates and builds, then back up and update the local installation only.
+
+## Adaptive Sub-Pi budgets
+
+Use 15 turns for routine work, 30 for moderate, 60 for complex and 90 for escalated troubleshooting. Pi can set bounds.turnLimit at delegation or turnLimit on a continuation (1–90). An explicit limit takes priority. Continuing after a turn-limit failure increases the allowance to the next tier unless Pi specifies one. No automatic retries. Timeouts and result caps stay independent.
+
+Reconcile linked run status before board actions and reads. Show failed runs and pending verification separately, keep accepted steps locked, and preserve run history. Verify with isolated tests and a build, then update the installed files without restarting the active workflow.

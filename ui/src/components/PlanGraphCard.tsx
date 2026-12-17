@@ -6,7 +6,7 @@ import { apiFetch } from '../api'
 type Objective = { title: string; prompt: string; taskType: TaskType; web?: boolean; criteria?: string }
 type Step = Objective & {
   stepIndex: number; providerId?: string; modelId?: string; tier?: string; reviewOf?: string
-  taskId?: string; status: string; evaluation?: { verdict: string; notes: string }
+  failure?: string; taskId?: string; status: string; evaluation?: { verdict: string; notes: string }
 }
 type Plan = { id: string; title: string; complexity: string; steps: Step[] }
 interface Props {
@@ -111,19 +111,23 @@ export function PlanGraphCard({ tasks, onSelectTaskId, onStartTask }: Props) {
     {plan && <progress value={done} max={count || 1} aria-label="Accepted objectives" />}
     {plan?.steps.map(s => {
       const task = tasks.find(t => t.id === s.taskId)
-      const locked = ['completed','running'].includes(s.status)
+      const locked = ['completed','running','awaiting-pi'].includes(s.status)
       const provider = s.providerId === 'primary' ? 'Pi' : snapshot?.catalog.find(c => c.providerId === s.providerId)?.providerName || s.providerId
       const patch = (value: object) => void change('PATCH', value, '/step/' + s.stepIndex)
-      const status = s.status === 'running' && task?.status === 'completed' ? 'Awaiting Pi' : s.status === 'running' ? task?.status || s.status : s.status
+      const live = s.status === 'running' ? task?.status : undefined
+      const failed = s.status === 'failed' || ['failed','interrupted','timed-out','cancelled'].includes(live ?? '')
+      const status = s.status === 'awaiting-pi' || live === 'completed' ? 'Awaiting Pi' : live || s.status
+      const failure = failed && (s.failure || task?.error)
       return <details key={plan.id + s.stepIndex + String(expand)} open={expand} className="objective-row">
         <summary>
           <small>{String(s.stepIndex).padStart(2,'0')}</small>
           <div><strong>{s.title}</strong>
             <small>{[s.web ? 'Web research' : types[s.taskType], provider || 'Pi chooses', s.tier, s.modelId || task?.model?.id].filter(Boolean).join(' · ')}</small>
           </div>
-          <small className={s.status}>{status}</small>
+          <small className={failed ? 'failed' : s.status}>{status}</small>
         </summary>
         <div className="objective-fields">
+          {failure && <p className="objective-wide failed">{failure}</p>}
           {s.reviewOf && <p className="objective-wide">Independent review of {s.reviewOf} work</p>}
           {!locked && !s.reviewOf && <TypeField step={s} change={patch} />}
           {!locked && <label>Worker<select value={s.providerId ? s.providerId + ':' + s.tier : ''}

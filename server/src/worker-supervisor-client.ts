@@ -118,13 +118,16 @@ export class WorkerSupervisorClient {
   }
   async snapshot(): Promise<any> { return this.call('snapshot') }
   async get(id: string): Promise<WorkerTask | undefined> { return this.call('get', { id }) }
+  async progress(id: string): Promise<Pick<WorkerTask, 'id' | 'currentRunId' | 'status' | 'startedAt' | 'finishedAt' | 'error'> | undefined> {
+    return this.call('get', { id, progressOnly: true })
+  }
   async getBySubmissionId(submissionId: string): Promise<WorkerTask | undefined> { return this.call('getBySubmissionId', { submissionId }) }
   async getArchivedTasks(): Promise<WorkerTask[]> { return this.call('getArchivedTasks') }
   async archiveTask(id: string): Promise<boolean> { return this.call('archiveTask', { id }) }
   async archiveAllCompleted(): Promise<number> { return this.call('archiveAllCompleted') }
   async restoreTask(id: string): Promise<boolean> { return this.call('restoreTask', { id }) }
   async start(input: Record<string, unknown>): Promise<WorkerTask> { return this.call('start', input) }
-  async continueTask(id: string, prompt: string, mode?: string, forceHandoff = false): Promise<WorkerTask> { return this.call('continueTask', { id, prompt, mode, forceHandoff }) }
+  async continueTask(id: string, prompt: string, mode?: string, forceHandoff = false, turnLimit?: unknown): Promise<WorkerTask> { return this.call('continueTask', { id, prompt, mode, forceHandoff, turnLimit }) }
   async cancel(id: string): Promise<WorkerTask> { return this.call('cancel', { id }) }
   async changes(id: string, runId?: string): Promise<unknown> { return this.call('changes', { id, runId }) }
   async updateConfig(updates: Partial<WorkerConfiguration>): Promise<any> { return this.call('updateConfig', { updates }) }

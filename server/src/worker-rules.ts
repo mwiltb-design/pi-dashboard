@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import type { WorkerBounds, WorkerConfiguration, WorkerRuleFile } from './worker-types.js'
 
 const DEFAULT_BOUNDS: WorkerBounds = {
-  turnLimit: 8,
+  turnLimit: 15,
   timeoutMs: 10 * 60_000,
   resultLimitBytes: 12 * 1024,
 }

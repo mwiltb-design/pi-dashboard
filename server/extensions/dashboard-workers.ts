@@ -241,7 +241,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
       ], { description: 'Read-only research, read-only review, or project-writing implementation.' }),
       prompt: Type.String({ minLength: 1, maxLength: 12000, description: 'The complete bounded task and expected deliverable.' }),
       bounds: Type.Optional(Type.Object({
-        turnLimit: Type.Optional(Type.Number({ minimum: 1, maximum: 30, description: 'Maximum turns (1-30)' })),
+        turnLimit: Type.Optional(Type.Integer({ minimum: 1, maximum: 90, description: 'Sub-Pi override. Defaults by complexity: routine 15, moderate 30, complex 60, escalated 90.' })),
         timeoutMinutes: Type.Optional(Type.Number({ minimum: 1, maximum: 30, description: 'Maximum minutes (1-30)' })),
         resultLimitKb: Type.Optional(Type.Number({ minimum: 1, maximum: 64, description: 'Maximum result size in KB (1-64)' })),
       }, { description: 'Optional execution bounds override' })),
@@ -380,6 +380,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
           taskId: id,
           submissionId: toolCallId,
           status: task.status,
+          ...(task.providerId === 'sub-pi' ? { turns: task.turns, turnLimit: (task.bounds as { turnLimit?: number })?.turnLimit } : {}),
           ...(task.status === 'timed-out' ? { failureKind: 'worker_runtime_timeout' } : {}),
           ...(recoveredFromSubmissionError ? { recovered: true } : {}),
           ...(task.cleanupOutcome ? { cleanupOutcome: task.cleanupOutcome } : {}),
@@ -424,6 +425,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
     promptSnippet: 'Continue an existing worker task after reviewing its result or verification findings',
     promptGuidelines: [
       'Use the existing taskId; do not submit a new task when a logical task should continue.',
+      'After a turn-limit failure check partial work before continuing. Increase turnLimit as needed, or split the task at 90 turns.',
       'Provide a focused continuation instruction and include concrete verification findings or remaining work.',
       'Review the returned continuation mode and task/run status. Native continuation is provider-specific; saved handoff is a new provider session.',
       'Do not use continuation to switch provider, project, permission mode, or unrelated scope.',
@@ -436,6 +438,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         Type.Literal('review'),
         Type.Literal('implement'),
       ], { description: 'Optional mode; Dashboard rejects permission increases.' })),
+      turnLimit: Type.Optional(Type.Integer({ minimum: 1, maximum: 90, description: 'Set a fresh Sub-Pi budget. Omit to increase automatically after a turn-limit failure.' })),
       forceHandoff: Type.Optional(Type.Boolean({ description: 'Force a saved-handoff continuation instead of native continuation when available.' })),
     }),
     async execute(toolCallId, parameters) {
@@ -443,12 +446,14 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         const task = await request('POST', `/internal/workers/tasks/${encodeURIComponent(parameters.taskId.trim())}/continue`, {
           prompt: parameters.prompt,
           ...(parameters.mode ? { mode: parameters.mode } : {}),
+          turnLimit: parameters.turnLimit,
           ...(parameters.forceHandoff ? { forceHandoff: true } : {}),
         })
         const summary = {
           taskId: String(task.id ?? parameters.taskId),
           runId: task.currentRunId,
           status: task.status,
+          ...(task.providerId === 'sub-pi' ? { turns: task.turns, turnLimit: (task.bounds as { turnLimit?: number })?.turnLimit } : {}),
           continuationMode: Array.isArray(task.runs)
             ? (task.runs as Record<string, unknown>[]).find((run) => run.id === task.currentRunId)?.continuationKind
             : undefined,
@@ -541,6 +546,7 @@ export default function dashboardWorkers(pi: ExtensionAPI) {
         const summary = {
           taskId: id,
           status: task.status,
+          ...(task.providerId === 'sub-pi' ? { turns: task.turns, turnLimit: (task.bounds as { turnLimit?: number })?.turnLimit } : {}),
           ...(task.status === 'timed-out' ? { failureKind: 'worker_runtime_timeout' } : {}),
           ...(task.cleanupOutcome ? { cleanupOutcome: task.cleanupOutcome } : {}),
           sessionId: task.sessionId,

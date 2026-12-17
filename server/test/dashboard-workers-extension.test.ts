@@ -351,3 +351,20 @@ test('dashboard_delegate_worker handles caller AbortSignal cleanly while preserv
     { requestTimeoutMs: 500, pollMs: 20 },
   )
 })
+
+test('Pi can override the budget for delegation and continuation', async () => {
+  const received: number[] = []
+  await withMockDashboardServer((req,res,body) => {
+    received.push(body.bounds?.turnLimit ?? body.turnLimit)
+    res.writeHead(200, { 'content-type':'application/json' })
+    res.end(JSON.stringify({id:'test',status:'completed',providerId:'sub-pi',bounds:{turnLimit:received.at(-1)}}))
+  }, async tools => {
+    const start = tools.get('dashboard_delegate_worker')!
+    const resume = tools.get('dashboard_continue_worker_task')!
+    assert.equal(start.parameters.properties.bounds.properties.turnLimit.maximum,90)
+    assert.equal(resume.parameters.properties.turnLimit.maximum,90)
+    await start.execute('new',{providerId:'sub-pi',prompt:'plan',mode:'research',complexity:'routine',bounds:{turnLimit:45}})
+    await resume.execute('again',{taskId:'test',prompt:'complete',turnLimit:75})
+    assert.deepEqual(received,[45,75])
+  })
+})
