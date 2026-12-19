@@ -1,23 +1,30 @@
-# Global workers and Multistep Board
+# Global worker models and the Multistep Board
 
-Keep model selection global in ~/.pi-dashboard/workers/models.json. Use one Sub-Pi workhorse and standard/advanced Codex, Antigravity and optional Claude CLI slots. Resolve at dispatch, keep run history, validate from provider catalogs and preserve legacy data. Keep the primary model independent.
+## Set up workers
 
-Use direct handling for trivial work and one worker for routine work. Require a project board for Moderate, Complex and escalated delegations. Record criteria, routes, task IDs and Pi decisions. Preserve approved steps during corrections.
+1. Open **Workers → Provider readiness**. Enable the providers you use and sign in to their CLIs. Claude CLI starts disabled.
+2. In **System → Global worker models**, select **Refresh and validate**. This checks Pi’s available models, the Codex cache, and the Antigravity model list without running inference. Claude CLI uses model aliases whose availability depends on your subscription.
+3. Choose one Sub-Pi workhorse and Standard and Advanced models for each enabled CLI. Select **Save globally**. Your primary Pi model stays independent.
 
-Verify with targeted automated checks and builds. Back up installed resources, deploy and compare hashes. Leave interactive testing to the user and keep Git local.
+Foci stores selections in `~/.pi-dashboard/workers/models.json`. A new run uses the settings in effect when it starts, including work waiting in the queue. Running tasks keep their original settings. Refresh after switching accounts. If a provider returns an empty catalog, its slots are unavailable until a successful refresh.
 
-## Operating the settings
+## Choose how Pi delegates
 
-Open System → Global worker models. Refresh and validate checks Pi's model list, the local Codex model cache and the output of agy models. It does not run inference. Saving applies selections and preferences to all projects. Claude CLI starts disabled. Enable it in Workers and assign CLI aliases in System. Alias availability depends on the subscription. A blank slot or a selection missing from the last scan blocks that route. Refresh after changing accounts or providers. A scan with an unavailable provider leaves its catalog empty until a successful refresh.
+Mark each enabled provider **Preferred**, **Neutral**, or **Reserve**. Pi favors Sub-Pi for everyday coding and Antigravity for web searches. Local research can stay with a local worker. To choose a specific provider and tier for one pending step, expand the objective on the board and change **Worker**.
 
-The project board stores objectives, task types and worker choices. Use dashboard_get_plan after a restart and check the linked task before retrying. For a complex goal, approve the planner's findings before amending subsequent steps. Use the linked task ID and verification notes for every verdict. Only a completed worker task is eligible for approval.
+Pi handles trivial work directly. Moderate, Complex, and escalated tasks use a project board. Each objective identifies the task type, instructions, and acceptance criteria. Pi can revise unfinished work while keeping accepted steps.
 
-## Dynamic routing update
+Only Complex work requires cross-family review. Gemini via Antigravity reviews GPT work. GPT via Pi, Sub-Pi, or Codex can review Gemini work. If no eligible reviewer is available, the review stays pending.
 
-Keep the five saved selections and add optional Claude slots. Respect provider availability and soft preferences, favor Antigravity for web research, and let Pi choose at dispatch. Use Research, Plan, Implement and Review objectives. Moderate and escalated work use Pi verification. Complex work requires a different model family before final acceptance. Match the System settings and plan controls to dashboard styles. Test migration, routing, review gates and builds, then back up and update the local installation only.
+## Continue a task
 
-## Adaptive Sub-Pi budgets
+| Sub-Pi workload | Default turns |
+| --- | ---: |
+| Routine | 15 |
+| Moderate | 30 |
+| Complex | 60 |
+| Escalated troubleshooting | 90 |
 
-Use 15 turns for routine work, 30 for moderate, 60 for complex and 90 for escalated troubleshooting. Pi can set bounds.turnLimit at delegation or turnLimit on a continuation (1–90). An explicit limit takes priority. Continuing after a turn-limit failure increases the allowance to the next tier unless Pi specifies one. No automatic retries. Timeouts and result caps stay independent.
+Pi can set a limit from 1 to 90 using `bounds.turnLimit` for a new delegation or `turnLimit` for a continuation. After a turn-limit failure, continuing the task increases the allowance up to 90 unless Pi specifies a limit. Foci never retries automatically. Time and output limits apply separately.
 
-Reconcile linked run status before board actions and reads. Show failed runs and pending verification separately, keep accepted steps locked, and preserve run history. Verify with isolated tests and a build, then update the installed files without restarting the active workflow.
+Expand a failed step to see the error and open the linked worker task. Check partial work before continuing, especially after a restart. **Awaiting Pi** means the worker finished and Pi still needs to verify the result.

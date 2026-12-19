@@ -5,13 +5,15 @@ This file records user-facing Foci Dashboard upgrades. Versions follow [Semantic
 ## [Unreleased]
 
 ### Added
+- **Global worker settings** apply model tiers and provider preferences across projects. Pi favors Antigravity for web searches. Claude CLI remains available as an opt-in provider.
+- **Adaptive Sub-Pi budgets** let Pi assign 1–90 turns per run, including continuations. Failed runs now appear on the board with their errors, and successful runs await Pi’s approval.
 - **Streaming Audio & Video Player (MP3/MP4)**: Lightweight built-in media viewer for `.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac`, `.mp4`, `.m4v`, `.webm`, and `.mov` using HTTP Range (`206 Partial Content`) streaming and short-lived per-file HMAC tokens for reliable playback on desktop and mobile Safari over Tailscale.
 - **VS Code–Style File Tree & Resizable Split Pane**: In-place expandable/collapsible folder tree, draggable vertical splitter with `localStorage` persistence and collapse toggle, 1-line start-truncated breadcrumbs, and locked editor tabs with 2-line path wrapping.
 - **File Tree Management & Drag-and-Drop Uploads**: Added **New Folder**, inline **Rename**, **Delete** with confirmation (hover actions + right-click context menu), and drag-and-drop file uploads onto the Files sidebar or directly onto specific folders.
 - **Copyable Prompt Cards & Chat Copy Buttons**: Dedicated `✦ Prompt` cards for ```` ```prompt ```` blocks with one-click **Copy Prompt**, per-block copy buttons on all code blocks, and whole-message copy on Pi responses.
 - **Built-in Image Viewer**: Rich image viewing with zoom (+ / − / 100% / Fit), copy path, download, and "Send to Chat". Fully supported on mobile devices over Tailscale with fast base64 preview data and authenticated session fallback.
 - **Mobile Camera & File Uploader**: Instant camera capture (`📷 Snap photo`) and device file picker (`⇧ Upload files`) in the Files toolbar.
-- **Interactive Plan Graph & Task Management**: Visual multitask plan outline with task completion progress bar, detailed prompt inspector for each step before and after execution, and dynamic per-task CLI/model dropdown picker.
+- **Multistep Board** tracks objectives, acceptance criteria, and worker assignments. Complex work requires independent review across model families.
 - **Continuous Floating Chat Pipeline**: Draggable floating chat panel added to both the Files and Workers tabs to maintain a continuous, unified conversation with Pi without switching back and forth.
 - **960px Workspace Expansion**: Expanded file tree and preview pane to 960px minimum height for larger file lists, code editing, diffing, and Markdown reading.
 - **SubPi Session Isolation**: Dedicated worker session recording for SubPi to keep the primary Pi chat session history uncluttered.

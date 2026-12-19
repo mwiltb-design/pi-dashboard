@@ -19,7 +19,7 @@ Pi Dashboard is now **Foci Dashboard**. Pi remains the assistant inside the app.
   - **Streaming Audio & Video Player:** lightweight native playback for `.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac`, `.mp4`, `.m4v`, `.webm`, and `.mov` with HTTP Range (`206 Partial Content`) seeking and short-lived per-file signed tokens for desktop and mobile Safari over Tailscale.
   - **Inline PDF Previewer:** read-only embedded PDF viewer integrated directly in the workspace pane.
 - **Drag-and-Drop & Mobile Camera File Uploader:** drag and drop files directly onto the Files sidebar or onto any specific folder, or use instant camera capture (`📷 Snap photo`) and file picker (`⇧ Upload files`) into collision-safe storage.
-- **Multitask Worker Board & Plan Graph:** visual task plan graph with execution status, progress bar, task prompt inspection before and after execution, and per-task CLI/model dropdown overrides.
+- **Multistep Board** shows each objective, its assigned worker, progress, and Pi’s verification notes.
 - **Terminal:** optional local pseudo-terminal powered by `node-pty`.
 - **App Previewer:** responsive previews for workspace HTML files and local development servers.
 - **Skills and plugins:** bundled skills plus reviewed local plugin tools and UI.
@@ -32,12 +32,13 @@ The Workers screen provides structured, autonomous multi-step plan execution and
 - Sub-PI (with isolated session storage dedicated to the Workers tab)
 - Google Antigravity CLI (`agy`)
 - OpenAI Codex CLI (`codex`)
-- Anthropic Claude CLI (`claude`)
+- Anthropic Claude CLI (`claude`, optional and disabled by default)
 
 ### Key Worker & Plan Capabilities:
-- **Interactive Plan Graph:** Pi builds and owns the overall plan. Tasks display an outline, status indicators, and a visual completion bar.
+- **Multistep Board** tracks Moderate, Complex, and escalated work. Pi verifies results and requires an independent review from a different model family for Complex work.
 - **Task Prompt Inspection:** Click into any planned task to inspect the exact prompt planned for the model prior to execution, or review completed output.
-- **Dynamic CLI & Model Picker:** Each task has an interactive dropdown allowing you to switch the worker CLI and specific model even while another task is running.
+- **Global worker models** let you set provider preferences and model tiers once in **System → Global worker models**. Pi chooses an available worker for each task. You can override the provider and tier on pending steps.
+- **Adaptive Sub-Pi budgets** start at 15 turns for routine work, 30 for Moderate, 60 for Complex, and 90 for escalated tasks. Pi can adjust the limit on each run. [Worker setup and routing](./docs/global-workers.md) explains the defaults.
 - **Isolated Worker Sessions:** SubPi sessions are stored exclusively in worker sessions, keeping your primary Pi chat history uncluttered.
 - **Durable Supervisor & Resilient Recovery:** One lightweight supervisor owns each project data directory. It uses O(1) dirty-record persistence, deduplicates submissions by `submissionId`, recovers task IDs safely if a request times out, distinguishes request timeouts from genuine worker runtime limits, and accurately reports cleanup outcomes.
 - **Floating Chat Integration:** Talk with Pi directly from the Workers screen to discuss plan steps, request adjustments, or review outputs without leaving the board.
