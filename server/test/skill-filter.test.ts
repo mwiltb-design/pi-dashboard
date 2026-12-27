@@ -3,14 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { useTestHome } from './test-home.js'
 import { SkillService } from '../src/skill-service.js'
 
 test('skill glob exclusions cover hidden directories and respect exact overrides', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'skill filter '))
-  const original = process.env
-  process.env = { ...original, HOME: home, USERPROFILE: home }
+  useTestHome(t, home)
   t.after(async () => {
-    process.env = original
     await rm(home, { recursive: true, force: true })
   })
   const agent = join(home, 'agent')

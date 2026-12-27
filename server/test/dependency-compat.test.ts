@@ -6,34 +6,39 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
-import { PiRpcProcess } from '../src/pi-rpc.js'
+import { useTestHome } from './test-home.js'
 
-test('bundled Pi loads dashboard tools and accepts worker RPC without credentials', async (t) => {
+test('bundled Pi loads dashboard tools and accepts worker RPC without credentials', { timeout: 60000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'Foci Ω '))
+  useTestHome(t, home)
+  const { PiRpcProcess } = await import('../src/pi-rpc.js')
   const output = join(home, 'tools.json')
   const cli = fileURLToPath(new URL('cli.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
   const extension = fileURLToPath(new URL('../extensions/dashboard-runtime-info.ts', import.meta.url))
   const rpc = new PiRpcProcess({
     cwd: home,
+    // The adapter merges overrides with process.env. Mask inherited values
+    // explicitly so spawn omits them without changing the test runner.
+    env: {
+      ...Object.fromEntries(Object.keys(process.env)
+        .filter(key => !/^(path|systemroot|comspec|windir|pathext)$/i.test(key))
+        .map(key => [key, undefined])),
+      HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TMP: home, TEMP: home,
+      PI_CODING_AGENT_DIR: home, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
+      PI_DASHBOARD_RUNTIME_INFO_PATH: output, AWS_EC2_METADATA_DISABLED: 'true',
+    },
     command: process.execPath,
     args: [cli, '--mode', 'rpc', '--no-session', '--no-extensions', '--extension', extension,
       '--no-skills', '--no-mcp', '--no-context-files', '--name', 'Foci test'],
   })
-  const original = process.env
   t.after(async () => {
-    process.env = original
-    await rpc.stop()
-    await rm(home, { recursive: true, force: true, maxRetries: 3 })
+    try {
+      await rpc.stop()
+    } finally {
+      await rm(home, { recursive: true, force: true, maxRetries: 3 })
+    }
   })
-  // PiRpcProcess inherits its environment. Only pass OS essentials to the child.
-  process.env = {
-    ...Object.fromEntries(Object.entries(original).filter(([key]) => /^(path|systemroot|comspec|windir|pathext)$/i.test(key))),
-    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TMP: home, TEMP: home,
-    PI_CLI_PATH: cli, PI_CODING_AGENT_DIR: home, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1',
-    PI_DASHBOARD_RUNTIME_INFO_PATH: output, AWS_EC2_METADATA_DISABLED: 'true',
-  }
   await rpc.start()
-  process.env = original
   const state = await rpc.request({ type: 'get_state' })
   assert.equal(state.success, true)
   assert.equal((state.data as { isStreaming: boolean }).isStreaming, false)
@@ -48,9 +53,9 @@ test('bundled Pi loads dashboard tools and accepts worker RPC without credential
 
 test('WebSocket transport delivers dashboard JSON on loopback', { timeout: 5000 }, async (t) => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
-  t.after(() => {
+  t.after(async () => {
     for (const socket of server.clients) socket.terminate()
-    server.close()
+    await new Promise<void>(resolve => server.close(() => resolve()))
   })
   await once(server, 'listening')
   const address = server.address()
