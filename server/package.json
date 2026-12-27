@@ -16,7 +16,7 @@
     "@homebridge/node-pty-prebuilt-multiarch": "^0.14.1",
     "@sinclair/typebox": "^0.34.14",
     "croner": "^9.0.0",
-    "minimatch": "^10.0.1",
+    "minimatch": "^11.0.28",
     "ws": "^8.23.4",
     "yaml": "^2.7.0"
   },
