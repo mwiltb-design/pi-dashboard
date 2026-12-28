@@ -6,13 +6,13 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win"
+    "dist:win": "npm --prefix .. run dist:windows"
   },
   "build": {
     "appId": "dev.focidashboard.desktop",
     "productName": "Foci Dashboard",
     "copyright": "Copyright © 2026 mwiltb-design",
-    "electronVersion": "33.4.11",
+    "electronVersion": "45.8.2",
     "directories": {
       "output": "../dist"
     },
@@ -159,7 +159,7 @@
   },
   "devDependencies": {
     "app-builder-bin": "^5.0.0-alpha.10",
-    "electron": "33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.1"
   }
 }

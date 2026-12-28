@@ -15,7 +15,8 @@
     "dev:server": "npm --prefix server run dev",
     "dev:ui": "npm --prefix ui run dev",
     "build": "npm --prefix server run build && npm --prefix ui run build",
-    "dist:windows": "npm run build && electron-builder --win"
+    "dist:windows": "npm run build && electron-builder --config scripts/desktop-config.cjs --win",
+    "test:resources": "node scripts/check-desktop.cjs"
   },
   "keywords": [
     "pi",
@@ -33,6 +34,6 @@
   },
   "devDependencies": {
     "app-builder-bin": "^5.0.0-alpha.13",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.18.1"
   }
 }
