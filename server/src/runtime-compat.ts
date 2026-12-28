@@ -1,6 +1,6 @@
 import { realpathSync, statSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { dirname, resolve, isAbsolute, extname } from 'node:path'
+import { basename, dirname, resolve, isAbsolute, extname } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
@@ -46,11 +46,20 @@ export function setCustomPiPath(customPath: string | null | undefined): void {
 
 export function validatedPiPath(input: string): string | undefined {
   if (!isAbsolute(input) || /[\r\n]/.test(input)) return
+  const localDrive = (file: string) => {
+    const path = file.startsWith('\\\\?\\') ? file.slice(4) : file
+    return /^[A-Za-z]:[\\/]/.test(path) && !path.slice(2).includes(':')
+  }
+  if (process.platform === 'win32' && !localDrive(input)) return
+  // An npm launcher identifies the installation. Never interpret or execute its batch contents.
+  if (process.platform === 'win32' && basename(input).toLowerCase() === 'pi.cmd' && existsSync(input)) {
+    input = resolve(dirname(input), 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js')
+  }
   const permitted = (file: string) => {
     const extension = extname(file).toLowerCase()
     if (['.bat', '.cmd', '.ps1'].includes(extension)) return false
     if (process.platform !== 'win32') return true
-    return /^[A-Za-z]:[\\/]/.test(file) && !file.slice(2).includes(':')
+    return localDrive(file)
       && ['.js', '.mjs', '.cjs', '.ts', '.exe'].includes(extension)
   }
   if (!permitted(input)) return
@@ -123,7 +132,7 @@ export function resolvePiLaunchConfig(extraArgs: string[] = []): PiLaunchConfig 
     const compatScript = resolveNode20CompatScript()
     const compatArgs = (compatScript && existsSync(compatScript)) ? ['-r', compatScript] : []
     const command = resolveNodeExecutable()
-    const isElectronBinary = command === process.execPath && !command.toLowerCase().endsWith('node.exe') && !command.toLowerCase().endsWith('node')
+    const isElectronBinary = command === process.execPath && Boolean(process.versions.electron)
     return {
       command,
       args: [...compatArgs, cliPath, ...extraArgs],

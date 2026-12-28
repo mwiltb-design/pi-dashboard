@@ -1,7 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, existsSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
+import { join, toNamespacedPath } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // This file runs in its own node:test process. Isolate the module-level settings path.
@@ -110,6 +110,29 @@ test('Pi launch preserves arguments and rejects batch paths and directories', ()
     const args = ['two words', 'Ω', 'quote"value', 'a&b', 'trailing' + String.fromCharCode(92)]
     const launch = resolvePiLaunchConfig(args)
     assert.deepEqual(launch.args.slice(-args.length), args)
+  } finally {
+    delete process.env.PI_CLI_PATH
+  }
+})
+
+test('Windows npm Pi paths resolve only the adjacent package entry without running a shim', { skip: process.platform !== 'win32' }, () => {
+  const prefix = join(home, 'npm Ω')
+  const dist = join(prefix, 'node_modules/@earendil-works/pi-coding-agent/dist')
+  mkdirSync(dist, { recursive: true })
+  const shim = join(prefix, 'pi.cmd')
+  writeFileSync(shim, 'fixture')
+  assert.equal(validatedPiPath(shim), undefined)
+  const entry = join(dist, 'cli.js')
+  writeFileSync(entry, '')
+  assert.ok(validatedPiPath(toNamespacedPath(entry)))
+  process.env.PI_CLI_PATH = '  ' + shim + '  '
+  try {
+    const launch = resolvePiLaunchConfig(['--mode', 'rpc'])
+    assert.equal(launch.cliPath, entry)
+    assert.equal(launch.command, process.execPath)
+    assert.equal(launch.source, 'env')
+    assert.equal(launch.isElectronBinary, Boolean(process.versions.electron))
+    assert.deepEqual(launch.args.slice(-3), [entry, '--mode', 'rpc'])
   } finally {
     delete process.env.PI_CLI_PATH
   }
