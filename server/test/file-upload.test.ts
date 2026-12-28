@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import fs, { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -104,4 +105,65 @@ test('repeated workspace saves preserve Unicode and reject stale editor revision
   await assert.rejects(service.save(name, 'stale', first.file.revision),
     (error: unknown) => error instanceof FileAccessError && error.status === 409)
   assert.equal(await readFile(join(root, name), 'utf8'), 'Ω 10')
+})
+
+test('save retries locked reads and checks for external edits after a locked rename', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-lock-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const name = 'locked.txt'
+  const first = await service.create(name, 'original')
+  const originalRead = fs.readFile
+  const originalRename = fs.rename
+  let reads = 0
+  let renames = 0
+  t.mock.method(fs, 'readFile', async (...args: Parameters<typeof originalRead>) => {
+    if (++reads <= 2) throw Object.assign(new Error('locked'), { code: reads === 1 ? 'EBUSY' : 'EACCES' })
+    return originalRead(...args)
+  })
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof originalRename>) => {
+    if (++renames === 1) {
+      await fs.writeFile(join(root, name), 'external')
+      throw Object.assign(new Error('locked'), { code: 'EPERM' })
+    }
+    return originalRename(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(service.save(name, 'mine', first.file.revision),
+      (error: unknown) => error instanceof FileAccessError && error.status === 409)
+    assert.equal(renames, 1)
+    assert.equal(await readFile(join(root, name), 'utf8'), 'external')
+    assert.deepEqual(await fs.readdir(root), [name])
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
+
+test('simultaneous editor saves with one revision have exactly one winner', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-race-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('race.txt', 'original')
+  const [one, two] = await Promise.allSettled(['one', 'two'].map(value => service.save('race.txt', value, first.file.revision)))
+  assert.equal(one.status, 'fulfilled')
+  assert.equal(two.status, 'rejected')
+  assert.ok(two.status === 'rejected' && two.reason.status === 409)
+  assert.equal(await readFile(join(root, 'race.txt'), 'utf8'), 'one')
+})
+
+test('Windows read-only saves leave the source intact without temporary files', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-readonly-'))
+  const file = join(root, 'read-only.txt')
+  t.after(async () => {
+    await fs.chmod(file, 0o600)
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const service = new FileService(root)
+  const first = await service.create('read-only.txt', 'original')
+  await fs.chmod(file, 0o400)
+  await assert.rejects(service.save('read-only.txt', 'new', first.file.revision), /read-only/)
+  assert.deepEqual(await fs.readdir(root), ['read-only.txt'])
+  assert.equal(await readFile(file, 'utf8'), 'original')
 })

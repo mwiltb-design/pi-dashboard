@@ -1,4 +1,4 @@
-import { renameWithRetry } from './durable-file.js'
+import { retryFileOperation } from './durable-file.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
@@ -198,7 +198,8 @@ export class FileService {
       const info = await stat(absolute)
       if (!info.isFile()) throw new FileAccessError('Path is not a file')
       if (info.size > MAX_PREVIEW_BYTES) throw new FileAccessError('Files larger than 1 MB cannot be edited in the dashboard', 413)
-      const current = await readFile(absolute)
+      if (process.platform === 'win32' && !(info.mode & 0o200)) throw new FileAccessError('File is read-only', 403)
+      const current = await retryFileOperation(() => readFile(absolute))
       if (isBinary(current)) throw new FileAccessError('Binary files cannot be edited in the dashboard')
       if (contentRevision(current) !== expectedRevision) throw new FileAccessError('This file changed after you opened it. Refresh before saving.', 409)
 
@@ -206,15 +207,18 @@ export class FileService {
       try {
         await writeFile(temporary, content as string, { flag: 'wx', mode: info.mode })
         await chmod(temporary, info.mode)
-        const verifyRevision = async () => {
-          if (contentRevision(await readFile(absolute)) !== expectedRevision) {
+        await retryFileOperation(async () => {
+          const latest = await readFile(absolute).catch((error) => {
+            if (error.code === 'ENOENT') throw new FileAccessError('File removed during save. Refresh before saving.', 409)
+            throw error
+          })
+          if (contentRevision(latest) !== expectedRevision) {
             throw new FileAccessError('This file changed while it was being saved. Refresh and try again.', 409)
           }
-        }
-        await verifyRevision()
-        await renameWithRetry(temporary, absolute, 6, verifyRevision)
+          await rename(temporary, absolute)
+        })
       } catch (error) {
-        await unlink(temporary).catch(() => undefined)
+        await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
         throw error
       }
       return { created: false, file: await this.preview(safePath) }
