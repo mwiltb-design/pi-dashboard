@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -52,13 +52,13 @@ export class RemoteAccessService {
 
   private persist(): void {
     try {
-      writeFileSync(this.configPath, JSON.stringify(this.data, null, 2), 'utf8')
+      writeFileSync(this.configPath, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
     } catch {}
   }
 
   detectTailnetHost(): string {
     try {
-      const raw = execSync('tailscale status --json', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 })
+      const raw = execFileSync('tailscale', ['status', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 })
       const status = JSON.parse(raw) as { Self?: { DNSName?: string } }
       const dns = status?.Self?.DNSName
       if (typeof dns === 'string' && dns.trim()) {
@@ -101,7 +101,7 @@ export class RemoteAccessService {
 
   getAllowedOrigin(): string | undefined {
     if (!this.data.enabled || !this.data.tailnetHost) return undefined
-    return `https://${this.data.tailnetHost}:${this.data.httpsPort || 8443}`
+    return URL.parse('https://' + this.data.tailnetHost + ':' + (this.data.httpsPort || 8443))?.origin
   }
 
   getTailnetHost(): string | undefined {

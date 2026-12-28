@@ -12,7 +12,9 @@ function cookieValue(headers: IncomingHttpHeaders): string | undefined {
   const cookie = headers.cookie ?? ''
   for (const part of cookie.split(';')) {
     const [name, ...value] = part.trim().split('=')
-    if (name === COOKIE_NAME) return decodeURIComponent(value.join('='))
+    if (name === COOKIE_NAME) {
+      try { return decodeURIComponent(value.join('=')) } catch { return undefined }
+    }
   }
   return undefined
 }
@@ -31,9 +33,18 @@ export class DashboardAuth {
     return this.token !== undefined
   }
 
+  clearSessions(): void {
+    this.sessions.clear()
+  }
+
   setToken(token: string | undefined): void {
     const clean = token?.trim()
+    if ((clean || undefined) !== this.token) this.sessions.clear()
     this.token = clean ? clean : undefined
+  }
+
+  sessionId(request: { headers: IncomingHttpHeaders }): string | undefined {
+    return cookieValue(request.headers)
   }
 
   authenticate(request: { headers: IncomingHttpHeaders }): boolean {
@@ -69,18 +80,12 @@ export class DashboardAuth {
   originAllowed(request: { headers: IncomingHttpHeaders }, allowedOrigins: Set<string>, required = false): boolean {
     const origin = request.headers.origin
     if (typeof origin !== 'string') return false
-    let isAllowed = allowedOrigins.has(origin)
-    if (!isAllowed) {
-      try {
-        const url = new URL(origin)
-        if (['localhost', '127.0.0.1', '::1'].includes(url.hostname)) isAllowed = true
-      } catch {}
-    }
-    return isAllowed && (!required || this.authenticate(request))
+    return allowedOrigins.has(origin) && (!required || this.authenticate(request))
   }
 
   private isSecure(request: { headers: IncomingHttpHeaders }): boolean {
-    return request.headers['x-forwarded-proto'] === 'https'
+    const origin = URL.parse(request.headers.origin ?? '')
+    return origin?.protocol === 'https:' && origin.host === request.headers.host
   }
 }
 

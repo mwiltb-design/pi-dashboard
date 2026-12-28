@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'
+import { once } from 'node:events'
 import workerThreads from 'node:worker_threads'
 if (typeof (workerThreads as any).markAsUncloneable !== 'function') {
   ;(workerThreads as any).markAsUncloneable = () => {}
@@ -48,7 +48,7 @@ import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
 let activePort = port
-const host = process.env.HOST ?? '0.0.0.0'
+const host = process.env.HOST ?? '127.0.0.1'
 const defaultHomeAgentDir = resolve(homedir(), '.pi/agent')
 const defaultDashboardDataDir = resolve(homedir(), '.pi-dashboard')
 try { mkdirSync(defaultDashboardDataDir, { recursive: true }) } catch {}
@@ -126,6 +126,28 @@ const allowedOrigins = new Set(
     .map((origin) => origin.trim())
     .filter(Boolean),
 )
+function addLocalOrigins(port: number) {
+  for (const name of ['127.0.0.1', 'localhost', '[::1]']) allowedOrigins.add(new URL('http://' + name + ':' + port).origin)
+}
+
+function acceptsDashboardRequest(request: IncomingMessage): boolean {
+  const host = request.headers.host?.toLowerCase()
+  const origin = request.headers.origin
+  const peer = request.socket.remoteAddress
+  const localPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+  if (!localPeer && !auth.enabled) return false
+  if (!host || (origin !== undefined && !allowedOrigins.has(origin))) return false
+  for (const entry of allowedOrigins) {
+    const allowed = URL.parse(entry)
+    if (!allowed || host !== allowed.host) continue
+    if (['localhost', '127.0.0.1', '[::1]'].includes(allowed.hostname)) {
+      return localPeer && (!origin || ['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(origin)?.hostname ?? ''))
+    }
+    if (localPeer && allowed.protocol === 'https:' && auth.enabled && (!origin || origin === allowed.origin)) return true
+  }
+  return false
+}
+
 if (remoteAccess.getAllowedOrigin()) {
   allowedOrigins.add(remoteAccess.getAllowedOrigin()!)
 }
@@ -134,6 +156,13 @@ const originsLimitedToLocalhost = [...allowedOrigins].every((origin) => {
 })
 
 const auth = new DashboardAuth(remoteAccess.getToken())
+const liveSessions = new Map<WebSocket, string | undefined>()
+
+function closeSessions(cookie?: string) {
+  for (const [socket, owner] of liveSessions) {
+    if (!cookie || owner === cookie) socket.terminate()
+  }
+}
 const pluginAssetCapability = randomBytes(32).toString('base64url')
 const workerInternalToken = randomBytes(32).toString('base64url')
 const mediaSigningSecret = randomBytes(32)
@@ -892,6 +921,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       json(response, 401, { error: 'Authentication required' })
       return
     }
+    if (auth.enabled) closeSessions(auth.sessionId(request))
     auth.logout(request, response)
     record({ category: 'system', type: 'auth_logout', severity: 'info', summary: 'Dashboard session ended' })
     json(response, 200, { authenticated: false })
@@ -935,6 +965,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       response.writeHead(200, {
         'content-type': mimeMap[ext] || 'application/octet-stream',
         'content-length': fileBuffer.length,
+        ...(ext === '.html' ? { 'content-security-policy': "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" } : {}),
         'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
         'x-content-type-options': 'nosniff',
       })
@@ -1070,6 +1101,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
         : action === 'complete'
           ? await (async () => {
               if (typeof body.authToken === 'string' && body.authToken.trim()) {
+                closeSessions()
                 auth.setToken(body.authToken.trim())
                 auth.login(request, response, body.authToken.trim())
               }
@@ -1558,10 +1590,18 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       return
     }
     const repoRoot = resolve(import.meta.dirname ?? process.cwd(), '../../')
-    const packaged = process.env.ELECTRON_RUN_AS_NODE === '1' && Boolean(process.versions.electron)
-    const executable = packaged ? process.execPath : createRequire(import.meta.url)('electron') as string
+    const packaged = process.env.PI_DASHBOARD_PACKAGED === '1' && Boolean(process.versions.electron)
+    const electronRoot = resolve(repoRoot, 'node_modules/electron/dist')
+    const binary = process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron'
+      : process.platform === 'win32' ? 'electron.exe' : 'electron'
+    const executable = packaged ? process.execPath : resolve(electronRoot, binary)
+    if (!existsSync(executable)) {
+      json(response, 503, { error: 'Install the desktop runtime before opening another window.' })
+      return
+    }
     const env: NodeJS.ProcessEnv = { ...process.env, PI_DASHBOARD_WORKSPACE: targetPath }
     delete env.ELECTRON_RUN_AS_NODE
+    delete env.PI_DASHBOARD_PACKAGED
     delete env.PI_DASHBOARD_AUTH_TOKEN
     const child = spawn(executable, packaged ? [] : [resolve(repoRoot, 'electron/main.cjs')], {
       detached: true,
@@ -1570,6 +1610,12 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       windowsHide: true,
       env,
     })
+    try {
+      await once(child, 'spawn')
+    } catch {
+      json(response, 503, { error: 'Unable to start the desktop runtime.' })
+      return
+    }
     child.unref()
     json(response, 200, { success: true, message: 'Launching new project window...' })
     return
@@ -1584,16 +1630,20 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 
   if (request.method === 'POST' && url.pathname === '/api/system/remote-access') {
     const body = await readJsonBody(request)
+    const previousOrigin = remoteAccess.getAllowedOrigin()
+    const previousToken = remoteAccess.getToken()
     const updated = remoteAccess.update({
       enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
       tailnetHost: typeof body.tailnetHost === 'string' ? body.tailnetHost : undefined,
       httpsPort: typeof body.httpsPort === 'number' ? body.httpsPort : undefined,
       password: typeof body.password === 'string' ? body.password : undefined,
     }, activePort)
-    if (remoteAccess.getToken()) {
+    if (previousOrigin) allowedOrigins.delete(previousOrigin)
+    if (previousToken !== remoteAccess.getToken() || previousOrigin !== remoteAccess.getAllowedOrigin()) {
+      closeSessions()
+      auth.clearSessions()
       auth.setToken(remoteAccess.getToken())
-    } else {
-      auth.setToken(undefined)
+      if (typeof body.password === 'string' && auth.enabled) auth.login(request, response, body.password.trim())
     }
     if (remoteAccess.getAllowedOrigin()) {
       allowedOrigins.add(remoteAccess.getAllowedOrigin()!)
@@ -1977,6 +2027,10 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
 }
 
 const server = createServer((request, response) => {
+  if (!acceptsDashboardRequest(request)) {
+    json(response, 403, { error: 'Dashboard host or origin is not allowed' })
+    return
+  }
   void handleHttp(request, response).catch((error) => {
     const message = error instanceof Error ? error.message : 'Request failed'
     const status = error instanceof FileAccessError || error instanceof SkillError || error instanceof SystemError || error instanceof PluginError || error instanceof PluginHostError || error instanceof OnboardingError || error instanceof WorkerError ? error.status : 500
@@ -1992,11 +2046,12 @@ const providerLoginWebSocketServer = new WebSocketServer({ noServer: true, maxPa
 const workerConsoleWebSocketServer = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
 
 server.on('upgrade', (request, socket, head) => {
-  const origin = request.headers.origin
-  const path = new URL(request.url ?? '/', 'http://localhost').pathname
+  const parsed = URL.parse(request.url ?? '/', 'http://localhost')
+  if (!parsed) return socket.destroy()
+  const path = parsed.pathname
   const workerConsoleMatch = path.match(/^\/ws\/workers\/([^/]+)\/(login|manage)$/)
   const allowedPath = path === '/ws' || path === '/ws/provider-login' || (path === '/ws/terminal' && enabledFeatures.has('terminal')) || (Boolean(workerConsoleMatch) && enabledFeatures.has('workers'))
-  if (!allowedPath || !auth.originAllowed(request, allowedOrigins) || (auth.enabled && !auth.authenticate(request))) {
+  if (!allowedPath || !acceptsDashboardRequest(request) || !auth.originAllowed(request, allowedOrigins) || (auth.enabled && !auth.authenticate(request))) {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
     socket.destroy()
     return
@@ -2008,7 +2063,11 @@ server.on('upgrade', (request, socket, head) => {
       : path === '/ws/provider-login'
         ? providerLoginWebSocketServer
         : webSocketServer
-  target.handleUpgrade(request, socket, head, (client) => target.emit('connection', client, request))
+  target.handleUpgrade(request, socket, head, (client) => {
+    liveSessions.set(client, auth.sessionId(request))
+    client.once('close', () => liveSessions.delete(client))
+    target.emit('connection', client, request)
+  })
 })
 
 workerConsoleWebSocketServer.on('connection', (browser, request: IncomingMessage) => {
@@ -2187,6 +2246,7 @@ function startServer(initialPort: number, host: string, maxAttempts = 20): void 
     server.listen(currentPort, host, () => {
       server.removeListener('error', onError)
       activePort = currentPort
+      addLocalOrigins(activePort)
       console.log(`Foci Dashboard backend listening on http://${host}:${currentPort} [Project: ${projectSlug}]`)
       record({ category: 'system', type: 'server_start', severity: 'info', summary: `Dashboard backend started on port ${currentPort} for project ${projectSlug}` })
       void rpc.start().then(() => state()).catch((error: Error) => {
