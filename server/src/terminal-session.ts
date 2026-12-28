@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import pty from '@homebridge/node-pty-prebuilt-multiarch'
 import type { WebSocket } from 'ws'
@@ -43,6 +44,13 @@ export class NativeTerminalSession {
       }
     }
 
+    // ConPTY needs absolute paths when a packaged app starts with a minimal PATH.
+    if (isWindows) {
+      const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+      if (shell === 'powershell.exe') shell = join(system, 'WindowsPowerShell', 'v1.0', shell)
+      else if (shell === 'cmd.exe' || shell === 'wsl.exe') shell = join(system, shell)
+    }
+
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       TERM: 'xterm-256color',
@@ -50,6 +58,8 @@ export class NativeTerminalSession {
       LINES: '28',
     }
     delete env.PI_DASHBOARD_AUTH_TOKEN
+    delete env.PI_DASHBOARD_WORKER_INTERNAL_TOKEN
+    delete env.ELECTRON_RUN_AS_NODE
 
     try {
       const ptyModule = (pty as any).default || pty
