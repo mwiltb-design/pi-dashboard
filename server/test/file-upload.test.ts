@@ -212,3 +212,63 @@ test('a locked post-save preview retries without repeating the committed rename'
   assert.equal(attempts, 2)
   assert.equal(result.file.content, 'committed')
 })
+
+test('persistent preview failure returns the committed revision with exactly one rename', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-committed-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('edit.txt', 'original')
+  const rename = t.mock.method(fs, 'rename')
+  const preview = t.mock.method(service, 'preview', async () => {
+    throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+  })
+  syncBuiltinESMExports()
+  try {
+    const result = await service.save('edit.txt', 'committed Ω', first.file.revision)
+    assert.equal(rename.mock.callCount(), 1)
+    assert.ok(preview.mock.callCount() > 1)
+    preview.mock.restore()
+    assert.deepEqual(result.file, await service.preview('edit.txt'))
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
+
+test('persistent rename locks preserve the original and remove temporary files', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-locked-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('edit.txt', 'original')
+  for (const code of ['EPERM', 'EBUSY']) {
+    t.mock.method(fs, 'rename', async () => { throw Object.assign(new Error('locked'), { code }) })
+    syncBuiltinESMExports()
+    try {
+      const status = code === 'EPERM' && process.platform !== 'win32' ? 403 : 423
+      await assert.rejects(service.save('edit.txt', 'new', first.file.revision),
+        (error: unknown) => error instanceof FileAccessError && error.status === status)
+      assert.equal(await readFile(join(root, 'edit.txt'), 'utf8'), 'original')
+      assert.deepEqual(await fs.readdir(root), ['edit.txt'])
+    } finally {
+      t.mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+  }
+})
+
+test('denied write access prevents replacement even in a writable directory', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-denied-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('edit.txt', 'original')
+  t.mock.method(fs, 'access', async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(service.save('edit.txt', 'new', first.file.revision),
+      (error: unknown) => error instanceof FileAccessError && error.status === 403)
+    assert.equal(await readFile(join(root, 'edit.txt'), 'utf8'), 'original')
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
