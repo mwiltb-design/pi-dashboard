@@ -197,23 +197,30 @@ test('temporary chmod locks recover and persistent permission denial preserves t
   }
 })
 
-test('a locked post-save preview retries without repeating the committed rename', async (t) => {
+test('a save returns its own revision even if another writer replaces the contents immediately', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'save-preview-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const service = new FileService(root)
   const first = await service.create('edit.txt', 'original')
-  const preview = service.preview.bind(service)
-  let attempts = 0
-  t.mock.method(service, 'preview', async (path: string) => {
-    if (++attempts === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
-    return preview(path)
+  const rename = fs.rename
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof rename>) => {
+    await rename(...args)
+    await fs.writeFile(join(root, 'edit.txt'), 'external')
   })
-  const result = await service.save('edit.txt', 'committed', first.file.revision)
-  assert.equal(attempts, 2)
-  assert.equal(result.file.content, 'committed')
+  syncBuiltinESMExports()
+  try {
+    const result = await service.save('edit.txt', 'committed', first.file.revision)
+    assert.equal(result.file.content, 'committed')
+    await assert.rejects(service.save('edit.txt', 'late', result.file.revision),
+      (error: unknown) => error instanceof FileAccessError && error.status === 409)
+    assert.equal(await readFile(join(root, 'edit.txt'), 'utf8'), 'external')
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
 })
 
-test('persistent preview failure returns the committed revision with exactly one rename', async (t) => {
+test('save returns the committed revision with exactly one rename and no preview reads', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'save-committed-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const service = new FileService(root)
@@ -226,7 +233,7 @@ test('persistent preview failure returns the committed revision with exactly one
   try {
     const result = await service.save('edit.txt', 'committed Ω', first.file.revision)
     assert.equal(rename.mock.callCount(), 1)
-    assert.ok(preview.mock.callCount() > 1)
+    assert.equal(preview.mock.callCount(), 0)
     preview.mock.restore()
     assert.deepEqual(result.file, await service.preview('edit.txt'))
   } finally {
@@ -261,7 +268,11 @@ test('denied write access prevents replacement even in a writable directory', as
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const service = new FileService(root)
   const first = await service.create('edit.txt', 'original')
-  t.mock.method(fs, 'access', async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) })
+  const open = fs.open
+  t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    if (args[1] === 'r+') throw Object.assign(new Error('denied'), { code: 'EACCES' })
+    return open(...args)
+  })
   syncBuiltinESMExports()
   try {
     await assert.rejects(service.save('edit.txt', 'new', first.file.revision),
