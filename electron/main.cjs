@@ -241,14 +241,24 @@ async function createWindow(uiPort, backendPort) {
     },
   })
 
+  const targetUrl = `http://127.0.0.1:${uiPort}`
+  const session = mainWindow.webContents.session
+  const canCopy = (contents, permission, origin) =>
+    contents === mainWindow?.webContents && permission === 'clipboard-sanitized-write'
+      && URL.parse(origin)?.origin === targetUrl
+  session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(canCopy(contents, permission, details.requestingUrl)))
+  session.setPermissionCheckHandler(canCopy)
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    const link = URL.parse(url)
+    if (link?.protocol === 'https:' && !link.username && !link.password) {
+      void shell.openExternal(link.href).catch(() => console.warn('Unable to open external link'))
+    }
     return { action: 'deny' }
   })
 
   const backendUrl = `http://127.0.0.1:${backendPort}/api/auth/status`
-  const targetUrl = `http://127.0.0.1:${uiPort}`
-
   const guardNavigation = (event) => {
     const url = URL.parse(event.url)
     if (event.isMainFrame === false) return

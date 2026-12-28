@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, scrypt, scryptSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 
 const COOKIE_NAME = 'pi_dashboard_session'
@@ -19,14 +19,26 @@ function cookieValue(headers: IncomingHttpHeaders): string | undefined {
   return undefined
 }
 
+export interface PasswordRecord { salt: string; digest: string }
+
+export function passwordRecord(password: string): PasswordRecord {
+  const salt = randomBytes(16).toString('hex')
+  return { salt, digest: scryptSync(password, salt, 32).toString('hex') }
+}
+
 export class DashboardAuth {
   private readonly sessions = new Map<string, number>()
-  private token: string | undefined = undefined
+  private pending = 0
+  private token: string | PasswordRecord | undefined = undefined
 
-  constructor(initialToken?: string) {
+  constructor(initialToken?: string | PasswordRecord) {
     if (initialToken) {
       this.setToken(initialToken)
     }
+  }
+
+  get busy(): boolean {
+    return this.pending >= 4
   }
 
   get enabled(): boolean {
@@ -37,8 +49,8 @@ export class DashboardAuth {
     this.sessions.clear()
   }
 
-  setToken(token: string | undefined): void {
-    const clean = token?.trim()
+  setToken(token: string | PasswordRecord | undefined): void {
+    const clean = typeof token === 'string' ? token.trim() : token
     if ((clean || undefined) !== this.token) this.sessions.clear()
     this.token = clean ? clean : undefined
   }
@@ -59,12 +71,22 @@ export class DashboardAuth {
     return true
   }
 
-  login(request: { headers: IncomingHttpHeaders }, response: ServerResponse, suppliedToken: unknown): boolean {
+  async login(request: { headers: IncomingHttpHeaders }, response: ServerResponse, suppliedToken: unknown): Promise<boolean> {
     if (!this.enabled) return true
     if (typeof suppliedToken !== 'string' || suppliedToken.length > 512) return false
-    const supplied = tokenDigest(suppliedToken)
-    const expected = tokenDigest(this.token!)
-    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false
+    if (this.busy) return false
+    const token = this.token!
+    this.pending++
+    try {
+      const supplied = typeof token === 'string' ? tokenDigest(suppliedToken)
+        : await new Promise<Buffer>((resolve, reject) => {
+            scrypt(suppliedToken, token.salt, 32, (error, key) => error ? reject(error) : resolve(key))
+          })
+      const expected = typeof token === 'string' ? tokenDigest(token) : Buffer.from(token.digest, 'hex')
+      if (this.token !== token || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false
+    } finally {
+      this.pending--
+    }
     const session = randomBytes(32).toString('base64url')
     this.sessions.set(session, Date.now() + SESSION_TTL_MS)
     response.setHeader('set-cookie', `${COOKIE_NAME}=${encodeURIComponent(session)}; HttpOnly; Path=/; SameSite=Strict${this.isSecure(request) ? '; Secure' : ''}`)
@@ -85,7 +107,7 @@ export class DashboardAuth {
 
   private isSecure(request: { headers: IncomingHttpHeaders }): boolean {
     const origin = URL.parse(request.headers.origin ?? '')
-    return origin?.protocol === 'https:' && origin.host === request.headers.host
+    return origin?.protocol === 'https:' && origin.host === URL.parse('https://' + request.headers.host)?.host
   }
 }
 

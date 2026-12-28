@@ -43,12 +43,15 @@ import { RemoteAccessService } from './remote-access-service.js'
 import { WorkerRosterService, familyOf } from './worker-roster-service.js'
 import { WorkerPlanService } from './worker-plan-service.js'
 import { discoverAgyModels, discoverCodexModels } from './worker-model-discovery.js'
-import { resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
+import { validatedPiPath, resolvePiLaunchConfig, getCustomPiPath, setCustomPiPath } from './runtime-compat.js'
 import type { BrowserCommand, RpcEvent, ServerMessage } from './types.js'
 
 const port = Number(process.env.PORT ?? 4317)
 let activePort = port
 const host = process.env.HOST ?? '127.0.0.1'
+if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+  throw new Error('Use a loopback HOST and configure authenticated Tailscale Serve for remote access.')
+}
 const defaultHomeAgentDir = resolve(homedir(), '.pi/agent')
 const defaultDashboardDataDir = resolve(homedir(), '.pi-dashboard')
 try { mkdirSync(defaultDashboardDataDir, { recursive: true }) } catch {}
@@ -120,6 +123,7 @@ const terminalSocketPath = process.env.PI_DASHBOARD_TERMINAL_SOCKET ?? resolve(t
 let workerStorePath = process.env.PI_DASHBOARD_WORKER_STORE_PATH ?? resolve(projectDataDir, 'worker-tasks.json')
 let workerArchivePath = process.env.PI_DASHBOARD_WORKER_ARCHIVE_PATH ?? resolve(projectDataDir, 'worker-tasks-archive.json')
 const remoteAccess = new RemoteAccessService()
+await remoteAccess.migrateCredentials()
 const allowedOrigins = new Set(
   (process.env.PI_DASHBOARD_ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5190,http://127.0.0.1:5190,http://localhost:5184,http://127.0.0.1:5184')
     .split(',')
@@ -135,15 +139,15 @@ function acceptsDashboardRequest(request: IncomingMessage): boolean {
   const origin = request.headers.origin
   const peer = request.socket.remoteAddress
   const localPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
-  if (!localPeer && !auth.enabled) return false
+  if (!localPeer) return false
   if (!host || (origin !== undefined && !allowedOrigins.has(origin))) return false
   for (const entry of allowedOrigins) {
     const allowed = URL.parse(entry)
-    if (!allowed || host !== allowed.host) continue
+    if (!allowed || (host !== allowed.host && !(allowed.protocol === 'https:' && !allowed.port && host === allowed.host + ':443'))) continue
     if (['localhost', '127.0.0.1', '[::1]'].includes(allowed.hostname)) {
       return localPeer && (!origin || ['localhost', '127.0.0.1', '[::1]'].includes(URL.parse(origin)?.hostname ?? ''))
     }
-    if (localPeer && allowed.protocol === 'https:' && auth.enabled && (!origin || origin === allowed.origin)) return true
+    if (allowed.protocol === 'https:' && auth.enabled && allowed.origin === remoteAccess.getAllowedOrigin() && (!origin || origin === allowed.origin)) return true
   }
   return false
 }
@@ -907,7 +911,11 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
   }
   if (request.method === 'POST' && url.pathname === '/api/auth/login') {
     const body = await readJsonBody(request)
-    if (!auth.login(request, response, body.token)) {
+    if (auth.busy) {
+      json(response, 429, { error: 'Too many sign-in requests. Try again shortly.' })
+      return
+    }
+    if (!await auth.login(request, response, body.token)) {
       record({ category: 'system', type: 'auth_login_failed', severity: 'warning', summary: 'Dashboard authentication failed' })
       json(response, 401, { error: 'Invalid dashboard token' })
       return
@@ -1101,9 +1109,14 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
         : action === 'complete'
           ? await (async () => {
               if (typeof body.authToken === 'string' && body.authToken.trim()) {
+                try {
+                  await remoteAccess.update({ password: body.authToken.trim() }, activePort)
+                } catch {
+                  throw new OnboardingError('Unable to save dashboard credentials')
+                }
                 closeSessions()
-                auth.setToken(body.authToken.trim())
-                auth.login(request, response, body.authToken.trim())
+                auth.setToken(remoteAccess.getToken())
+                await auth.login(request, response, body.authToken.trim())
               }
               return await onboarding.complete({
                 appName: typeof body.appName === 'string' ? body.appName : undefined,
@@ -1355,12 +1368,13 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
   }
   if (request.method === 'POST' && url.pathname === '/api/system/pi-runtime') {
     const body = await readJsonBody(request)
-    const customPath = typeof body.customPiPath === 'string' ? body.customPiPath.trim() : ''
-    if (customPath && !existsSync(customPath)) {
-      json(response, 400, { error: `File or binary does not exist at path: ${customPath}` })
+    const requested = typeof body.customPiPath === 'string' ? body.customPiPath.trim() : ''
+    const customPath = requested ? validatedPiPath(requested) : undefined
+    if (requested && !customPath) {
+      json(response, 400, { error: 'Choose a local Pi executable or JavaScript entry point, not a batch launcher.' })
       return
     }
-    setCustomPiPath(customPath || undefined)
+    setCustomPiPath(customPath)
     system.refreshVersions()
     await queueManagement(async () => {
       await ensureIdle()
@@ -1632,18 +1646,24 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     const body = await readJsonBody(request)
     const previousOrigin = remoteAccess.getAllowedOrigin()
     const previousToken = remoteAccess.getToken()
-    const updated = remoteAccess.update({
-      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
-      tailnetHost: typeof body.tailnetHost === 'string' ? body.tailnetHost : undefined,
-      httpsPort: typeof body.httpsPort === 'number' ? body.httpsPort : undefined,
-      password: typeof body.password === 'string' ? body.password : undefined,
-    }, activePort)
+    let updated
+    try {
+      updated = await remoteAccess.update({
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        tailnetHost: typeof body.tailnetHost === 'string' ? body.tailnetHost : undefined,
+        httpsPort: typeof body.httpsPort === 'number' ? body.httpsPort : undefined,
+        password: typeof body.password === 'string' ? body.password : undefined,
+      }, activePort)
+    } catch {
+      json(response, 400, { error: 'Check the remote password, Tailscale hostname, HTTPS port and settings file permissions.' })
+      return
+    }
     if (previousOrigin) allowedOrigins.delete(previousOrigin)
     if (previousToken !== remoteAccess.getToken() || previousOrigin !== remoteAccess.getAllowedOrigin()) {
       closeSessions()
       auth.clearSessions()
       auth.setToken(remoteAccess.getToken())
-      if (typeof body.password === 'string' && auth.enabled) auth.login(request, response, body.password.trim())
+      if (typeof body.password === 'string' && auth.enabled) await auth.login(request, response, body.password.trim())
     }
     if (remoteAccess.getAllowedOrigin()) {
       allowedOrigins.add(remoteAccess.getAllowedOrigin()!)

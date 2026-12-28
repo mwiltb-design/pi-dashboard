@@ -5,11 +5,11 @@ import test from 'node:test'
 import { DashboardAuth } from '../src/auth.js'
 import { resolveExecutable } from '../src/process-control.js'
 
-test('rotating or clearing credentials revokes existing dashboard sessions', () => {
+test('rotating or clearing credentials revokes existing dashboard sessions', async () => {
   const auth = new DashboardAuth('fixture')
   const response = new ServerResponse(new IncomingMessage(new Socket()))
-  assert.equal(auth.login({ headers: {} }, response, 'invalid'), false)
-  assert.equal(auth.login({ headers: {} }, response, 'fixture'), true)
+  assert.equal(await auth.login({ headers: {} }, response, 'invalid'), false)
+  assert.equal(await auth.login({ headers: {} }, response, 'fixture'), true)
   const request = { headers: { cookie: String(response.getHeader('set-cookie')).split(';')[0] } }
   assert.equal(auth.authenticate(request), true)
   auth.setToken('fixture')
