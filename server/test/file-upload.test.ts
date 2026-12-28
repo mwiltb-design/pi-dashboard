@@ -146,14 +146,16 @@ test('simultaneous editor saves with one revision have exactly one winner', asyn
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const service = new FileService(root)
   const first = await service.create('race.txt', 'original')
-  const [one, two] = await Promise.allSettled(['one', 'two'].map(value => service.save('race.txt', value, first.file.revision)))
-  assert.equal(one.status, 'fulfilled')
-  assert.equal(two.status, 'rejected')
-  assert.ok(two.status === 'rejected' && two.reason.status === 409)
-  assert.equal(await readFile(join(root, 'race.txt'), 'utf8'), 'one')
+  const values = ['one', 'two']
+  const results = await Promise.allSettled(values.map(value => service.save('race.txt', value, first.file.revision)))
+  const winner = results.findIndex(result => result.status === 'fulfilled')
+  assert.ok(winner >= 0)
+  const conflict = results[1 - winner]
+  assert.ok(conflict.status === 'rejected' && conflict.reason instanceof FileAccessError && conflict.reason.status === 409)
+  assert.equal(await readFile(join(root, 'race.txt'), 'utf8'), values[winner])
 })
 
-test('Windows read-only saves leave the source intact without temporary files', { skip: process.platform !== 'win32' }, async (t) => {
+test('read-only saves leave the source intact without temporary files', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'save-readonly-'))
   const file = join(root, 'read-only.txt')
   t.after(async () => {
@@ -166,4 +168,47 @@ test('Windows read-only saves leave the source intact without temporary files', 
   await assert.rejects(service.save('read-only.txt', 'new', first.file.revision), /read-only/)
   assert.deepEqual(await fs.readdir(root), ['read-only.txt'])
   assert.equal(await readFile(file, 'utf8'), 'original')
+})
+
+test('temporary chmod locks recover and persistent permission denial preserves the file', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-access-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('edit.txt', 'original')
+  const chmod = fs.chmod
+  let attempts = 0
+  t.mock.method(fs, 'chmod', async (...args: Parameters<typeof chmod>) => {
+    if (++attempts === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    return chmod(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const result = await service.save('edit.txt', 'saved', first.file.revision)
+    assert.equal(attempts, 2)
+    t.mock.method(fs, 'rename', async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) })
+    syncBuiltinESMExports()
+    await assert.rejects(service.save('edit.txt', 'denied', result.file.revision),
+      (error: unknown) => error instanceof FileAccessError && error.status === 403)
+    assert.equal(await readFile(join(root, 'edit.txt'), 'utf8'), 'saved')
+    assert.deepEqual(await fs.readdir(root), ['edit.txt'])
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
+
+test('a locked post-save preview retries without repeating the committed rename', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'save-preview-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const first = await service.create('edit.txt', 'original')
+  const preview = service.preview.bind(service)
+  let attempts = 0
+  t.mock.method(service, 'preview', async (path: string) => {
+    if (++attempts === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    return preview(path)
+  })
+  const result = await service.save('edit.txt', 'committed', first.file.revision)
+  assert.equal(attempts, 2)
+  assert.equal(result.file.content, 'committed')
 })

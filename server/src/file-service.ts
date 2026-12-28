@@ -198,7 +198,7 @@ export class FileService {
       const info = await stat(absolute)
       if (!info.isFile()) throw new FileAccessError('Path is not a file')
       if (info.size > MAX_PREVIEW_BYTES) throw new FileAccessError('Files larger than 1 MB cannot be edited in the dashboard', 413)
-      if (process.platform === 'win32' && !(info.mode & 0o200)) throw new FileAccessError('File is read-only', 403)
+      if (!(info.mode & 0o222)) throw new FileAccessError('File is read-only', 403)
       const current = await retryFileOperation(() => readFile(absolute))
       if (isBinary(current)) throw new FileAccessError('Binary files cannot be edited in the dashboard')
       if (contentRevision(current) !== expectedRevision) throw new FileAccessError('This file changed after you opened it. Refresh before saving.', 409)
@@ -206,7 +206,7 @@ export class FileService {
       const temporary = resolve(dirname(absolute), `.pi-dashboard-${randomUUID()}.tmp`)
       try {
         await writeFile(temporary, content as string, { flag: 'wx', mode: info.mode })
-        await chmod(temporary, info.mode)
+        await retryFileOperation(() => chmod(temporary, info.mode))
         await retryFileOperation(async () => {
           const latest = await readFile(absolute).catch((error) => {
             if (error.code === 'ENOENT') throw new FileAccessError('File removed during save. Refresh before saving.', 409)
@@ -221,7 +221,15 @@ export class FileService {
         await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
         throw error
       }
-      return { created: false, file: await this.preview(safePath) }
+      // The replacement has committed. Retry only the preview, never the write.
+      const file = await retryFileOperation(() => this.preview(safePath)).catch(() => {
+        throw new FileAccessError('File saved. Refresh to reload its contents.', 409)
+      })
+      return { created: false, file }
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EACCES' || error.code === 'EPERM') throw new FileAccessError('Permission denied while saving file', 403)
+      if (error.code === 'EBUSY') throw new FileAccessError('File is busy. Retry the save.', 423)
+      throw error
     })
   }
 
