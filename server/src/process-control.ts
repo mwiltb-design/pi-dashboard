@@ -1,4 +1,4 @@
-import { execFile, execSync, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -150,6 +150,7 @@ export async function terminateProcessTree(child: ChildProcess, options: Termina
 }
 
 export function resolveExecutable(name: string): string {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error('Expected an executable name')
   if (process.platform === 'win32') {
     const home = homedir()
     const candidates = [
@@ -164,13 +165,13 @@ export function resolveExecutable(name: string): string {
       if (existsSync(candidate)) return candidate
     }
     try {
-      const found = execSync(`where.exe ${name}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()
+      const found = execFileSync('where.exe', [name], { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()
       if (found && existsSync(found)) return found
     } catch {}
     return name
   } else {
     try {
-      const found = execSync(`which ${name}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()
+      const found = execFileSync('which', [name], { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()
       if (found && existsSync(found)) return found
     } catch {}
     return name

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import workerThreads from 'node:worker_threads'
 if (typeof (workerThreads as any).markAsUncloneable !== 'function') {
   ;(workerThreads as any).markAsUncloneable = () => {}
@@ -1556,20 +1557,18 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
       json(response, 400, { error: 'Invalid project path' })
       return
     }
-    const isWindows = process.platform === 'win32'
-    const npxCmd = isWindows ? 'npx.cmd' : 'npx'
     const repoRoot = resolve(import.meta.dirname ?? process.cwd(), '../../')
-
-    const child = spawn(npxCmd, ['electron', 'electron/main.cjs'], {
+    const packaged = process.env.ELECTRON_RUN_AS_NODE === '1' && Boolean(process.versions.electron)
+    const executable = packaged ? process.execPath : createRequire(import.meta.url)('electron') as string
+    const env: NodeJS.ProcessEnv = { ...process.env, PI_DASHBOARD_WORKSPACE: targetPath }
+    delete env.ELECTRON_RUN_AS_NODE
+    delete env.PI_DASHBOARD_AUTH_TOKEN
+    const child = spawn(executable, packaged ? [] : [resolve(repoRoot, 'electron/main.cjs')], {
       detached: true,
       stdio: 'ignore',
-      cwd: repoRoot,
+      cwd: packaged ? targetPath : repoRoot,
       windowsHide: true,
-      env: {
-        ...process.env,
-        PI_DASHBOARD_WORKSPACE: targetPath,
-      },
-      shell: isWindows,
+      env,
     })
     child.unref()
     json(response, 200, { success: true, message: 'Launching new project window...' })

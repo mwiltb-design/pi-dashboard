@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -163,8 +163,8 @@ export function resolveNodeExecutable(): string {
   // 1. Try finding 'node' via system lookup (where.exe on Windows, which on POSIX)
   try {
     const isWindows = process.platform === 'win32'
-    const cmd = isWindows ? 'where.exe node' : 'which node'
-    const output = execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const cmd = isWindows ? 'where.exe' : 'which'
+    const output = execFileSync(cmd, ['node'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     const firstLine = output.split(/\r?\n/)[0]?.trim()
     if (firstLine && existsSync(firstLine)) return firstLine
   } catch {}

@@ -181,23 +181,20 @@ async function startServices() {
 
     frontendProcess = null
   } else {
-    // Development fallback using npx
-    const npxCmd = isWindows ? 'npx.cmd' : 'npx'
-
-    backendProcess = spawn(npxCmd, ['tsx', 'src/index.ts'], {
+    // Use the installed tools without npx downloads or a command shell.
+    const cli = (name, file) => path.join(path.dirname(require.resolve(name + '/package.json', { paths: [ROOT_DIR] })), file)
+    backendProcess = spawn(process.execPath, [cli('tsx', 'dist/cli.mjs'), 'src/index.ts'], {
       cwd: path.join(ROOT_DIR, 'server'),
-      env,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: 'ignore',
       windowsHide: true,
-      shell: isWindows,
     })
 
-    frontendProcess = spawn(npxCmd, ['vite', '--port', String(uiPort), '--host', '127.0.0.1'], {
+    frontendProcess = spawn(process.execPath, [cli('vite', 'bin/vite.js'), '--port', String(uiPort), '--host', '127.0.0.1'], {
       cwd: path.join(ROOT_DIR, 'ui'),
-      env: { ...env, VITE_BACKEND_PORT: String(backendPort) },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', VITE_BACKEND_PORT: String(backendPort) },
       stdio: 'ignore',
       windowsHide: true,
-      shell: isWindows,
     })
   }
 
