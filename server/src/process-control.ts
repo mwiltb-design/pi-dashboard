@@ -1,7 +1,7 @@
 import { execFile, execFileSync, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -153,22 +153,28 @@ export function resolveExecutable(name: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) throw new Error('Expected an executable name')
   if (process.platform === 'win32') {
     const home = homedir()
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+    const triple = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+    const npm = join(home, 'AppData', 'Roaming', 'npm', 'node_modules')
     const candidates = [
+      join(home, '.local', 'bin', name + '.exe'),
+      ...(name === 'codex' ? [join(npm, '@openai', 'codex', 'node_modules', '@openai',
+        'codex-win32-' + arch, 'vendor', triple, 'bin', 'codex.exe')] : []),
       join(home, 'AppData', 'Local', name, 'bin', `${name}.exe`),
       join(home, 'AppData', 'Local', 'Programs', 'OpenAI', 'Codex', 'bin', `${name}.exe`),
       join(home, 'AppData', 'Local', 'Programs', name, 'bin', `${name}.exe`),
-      join(home, 'AppData', 'Roaming', 'npm', `${name}.cmd`),
       join(home, 'AppData', 'Roaming', 'npm', `${name}.exe`),
       join(home, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links', `${name}.exe`),
     ]
     for (const candidate of candidates) {
       if (existsSync(candidate)) return candidate
     }
-    try {
-      const found = execFileSync('where.exe', [name], { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()
-      if (found && existsSync(found)) return found
-    } catch {}
-    return name
+    for (const directory of (process.env.PATH ?? '').split(';')) {
+      if (!isAbsolute(directory) || directory.startsWith('\\\\')) continue
+      const candidate = join(directory, name + '.exe')
+      if (existsSync(candidate)) return candidate
+    }
+    throw new Error('Native executable not found: ' + name)
   } else {
     try {
       const found = execFileSync('which', [name], { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split(/\r?\n/)[0]?.trim()

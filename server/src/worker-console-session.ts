@@ -42,24 +42,24 @@ export class WorkerConsoleSession {
     delete env.OPENROUTER_API_KEY
     delete env.PI_DASHBOARD_WORKER_INTERNAL_TOKEN
 
-    let command: string
-    let args: string[] = []
-
-    if (providerId === 'antigravity-cli') {
-      command = resolveExecutable('agy')
-      args = []
-    } else if (providerId === 'codex-cli') {
-      command = resolveExecutable('codex')
-      args = mode === 'login' ? ['login', '--device-auth'] : []
-    } else if (providerId === 'claude-cli') {
-      command = resolveExecutable('claude')
-      args = mode === 'login' ? ['login'] : []
-    } else {
-      command = resolveExecutable('pi')
-      args = []
-    }
-
+    delete env.ELECTRON_RUN_AS_NODE
     try {
+      let command: string
+      let args: string[] = []
+
+      if (providerId === 'antigravity-cli') {
+        command = resolveExecutable('agy')
+        args = []
+      } else if (providerId === 'codex-cli') {
+        command = resolveExecutable('codex')
+        args = mode === 'login' ? ['login', '--device-auth'] : []
+      } else if (providerId === 'claude-cli') {
+        command = resolveExecutable('claude')
+        args = mode === 'login' ? ['login'] : []
+      } else {
+        command = resolveExecutable('pi')
+        args = []
+      }
       const ptyModule = (pty as any).default || pty
       const proc = ptyModule.spawn(command, args, {
         name: 'xterm-256color',

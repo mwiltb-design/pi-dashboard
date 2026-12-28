@@ -10,6 +10,7 @@ process.env.HOME = process.env.USERPROFILE = home
 delete process.env.PI_CLI_PATH
 after(() => rmSync(home, { recursive: true, force: true }))
 const {
+  validatedPiPath,
   resolvePiCli,
   resolvePiLaunchConfig,
   getCustomPiPath,
@@ -91,5 +92,25 @@ test('resolvePiLaunchConfig differentiates executable binaries from node scripts
   } finally {
     setCustomPiPath(null)
     if (existsSync(dummyExePath)) unlinkSync(dummyExePath)
+  }
+})
+
+test('Pi launch preserves arguments and rejects batch paths and directories', () => {
+  assert.equal(validatedPiPath(home), undefined)
+  assert.equal(validatedPiPath('relative.js'), undefined)
+  for (const ext of ['cmd', 'BAT', 'ps1']) {
+    const path = join(home, 'fixture.' + ext)
+    writeFileSync(path, '')
+    assert.equal(validatedPiPath(path), undefined)
+  }
+  const path = join(home, 'Pi Ω test.js')
+  writeFileSync(path, '')
+  process.env.PI_CLI_PATH = path
+  try {
+    const args = ['two words', 'Ω', 'quote"value', 'a&b', 'trailing' + String.fromCharCode(92)]
+    const launch = resolvePiLaunchConfig(args)
+    assert.deepEqual(launch.args.slice(-args.length), args)
+  } finally {
+    delete process.env.PI_CLI_PATH
   }
 })
