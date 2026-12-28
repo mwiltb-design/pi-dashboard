@@ -248,3 +248,61 @@ test('pasted URLs preserve explicit ports and invalid or conflicting settings le
   }
   assert.equal(readFileSync(path, 'utf8'), original)
 })
+
+test('disabled profiles reject unrelated hosts and HTTP ports without changing saved settings', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'disabled-host-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const path = join(folder, 'remote-access.json')
+  const service = await RemoteAccessService.open(path)
+  await service.update({ enabled: false, tailnetHost: 'fixture.example.ts.net', httpsPort: 8443 })
+  const original = readFileSync(path, 'utf8')
+  for (const tailnetHost of ['localhost', 'outside.example', 'bad-.example.ts.net', 'http://fixture.example.ts.net:4317']) {
+    await assert.rejects(service.update({ tailnetHost }), /hostname|port/)
+  }
+  assert.equal(readFileSync(path, 'utf8'), original)
+  assert.equal(service.get().httpsPort, 8443)
+  assert.equal((await service.update({ tailnetHost: '' })).tailnetHost, '')
+})
+
+test('legacy invalid hosts disable remote access with a credential-free warning', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'legacy-host-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const path = join(folder, 'remote-access.json')
+  const warn = t.mock.method(console, 'warn', () => {})
+  const profile = { enabled: true, authToken: 'fixture-secret', tailnetHost: 'outside.example' }
+  writeFileSync(path, JSON.stringify(profile))
+  const service = await RemoteAccessService.open(path)
+  assert.equal(service.get().enabled, false)
+  assert.ok(service.getToken())
+  assert.equal(warn.mock.callCount(), 1)
+  const message = String(warn.mock.calls[0].arguments)
+  assert.match(message, /hostname/)
+  assert.doesNotMatch(message, /fixture-secret|outside.example/)
+  writeFileSync(path, JSON.stringify({ ...profile, tailnetHost: 'Fixture.Example.TS.NET' }))
+  assert.equal((await RemoteAccessService.open(path)).getTailnetHost(), 'fixture.example.ts.net')
+})
+
+test('settings updates retry temporary file locks while keeping one writer', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'update-retry-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const path = join(folder, 'remote-access.json')
+  const service = await RemoteAccessService.open(path)
+  const write = fs.writeFileSync
+  let attempts = 0
+  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
+    if (++attempts === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    return write(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const pending = service.update({ httpsPort: 9443 })
+    await assert.rejects(service.update({ httpsPort: 443 }), /in progress/)
+    assert.equal((await pending).httpsPort, 9443)
+    assert.equal(attempts, 2)
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).httpsPort, 9443)
+    assert.deepEqual(fs.readdirSync(folder), ['remote-access.json'])
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})

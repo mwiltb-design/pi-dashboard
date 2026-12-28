@@ -73,12 +73,17 @@ export class RemoteAccessService {
       if (record !== undefined && (!record || typeof record.salt !== 'string' || typeof record.digest !== 'string' || !/^[a-f0-9]{32}$/.test(record.salt) || !/^[a-f0-9]{64}$/.test(record.digest))) {
         throw new Error('Invalid remote access credential record')
       }
-      const tailnetHost = typeof parsed.tailnetHost === 'string' ? parsed.tailnetHost.trim() : ''
+      const tailnetHost = typeof parsed.tailnetHost === 'string' ? parsed.tailnetHost.trim().toLowerCase() : ''
       const legacy = typeof parsed.authToken === 'string' ? parsed.authToken.trim() : ''
       this.needsMigration = Boolean(legacy)
       const authToken = record ?? (legacy ? passwordRecord(legacy) : undefined)
+      const requested = (parsed.remoteEnabled ?? parsed.enabled) === true
+      const validHost = isTailnetHost(tailnetHost)
+      if (requested && (!validPort || !validHost)) {
+        console.warn('Remote access disabled. Check the saved Tailscale hostname and HTTPS port in Settings.')
+      }
       return {
-        enabled: Boolean(validPort && isTailnetHost(tailnetHost) && (parsed.remoteEnabled ?? parsed.enabled) === true && authToken),
+        enabled: Boolean(validPort && validHost && requested && authToken),
         tailnetHost,
         httpsPort: validPort ? port : 8443,
         authToken,
@@ -96,8 +101,7 @@ export class RemoteAccessService {
   async migrateCredentials(): Promise<void> {
     if (!this.needsMigration) return
     try {
-      // Retry the whole write once, including temporary file creation, before serving requests.
-      await retryFileOperation(() => this.persist(this.data), 2)
+      await this.persist(this.data)
     } catch {
       // Keep authentication active even when Windows has temporarily locked the file.
       this.data.enabled = false
@@ -107,18 +111,25 @@ export class RemoteAccessService {
 
   private async persist(next: RemoteAccessService['data']): Promise<void> {
     const { authToken, enabled, ...settings } = next
-    const temporary = this.configPath + '.' + randomUUID()
     if (this.writing) throw new Error('Settings update in progress')
     this.writing = true
     try {
-      writeFileSync(temporary, JSON.stringify({ ...settings, remoteEnabled: enabled, passwordRecord: authToken }, null, 2),
-        { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true })
-      await renameWithRetry(temporary, this.configPath)
+      const contents = JSON.stringify({ ...settings, remoteEnabled: enabled, passwordRecord: authToken }, null, 2)
+      // Keep the writer guard across retries so an older update cannot replace a newer one.
+      await retryFileOperation(async () => {
+        const temporary = this.configPath + '.' + randomUUID()
+        try {
+          writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true })
+          await renameWithRetry(temporary, this.configPath)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+            await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
+          }
+          throw error
+        }
+      }, 2)
       this.needsMigration = false
       this.data = next
-    } catch (error) {
-      await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
-      throw error
     } finally {
       this.writing = false
     }
@@ -197,10 +208,10 @@ export class RemoteAccessService {
       const value = input.tailnetHost.trim().toLowerCase()
       // Accept pasted dashboard links, but never silently discard an explicit port.
       const match = /^(?:https?:\/\/)?([a-z0-9.-]+)(?::([0-9]{1,5}))?(?:[/?#][^\\\s]*)?$/.exec(value)
-      if (value && !match) throw new Error('Configure an exact Tailscale hostname')
+      if (value && (!match || !isTailnetHost(match[1]))) throw new Error('Configure an exact Tailscale hostname')
       if (match?.[2]) {
         const port = Number(match[2])
-        if (port < 1 || port > 65535 || (input.httpsPort !== undefined && input.httpsPort !== port)) {
+        if (value.startsWith('http://') || port < 1 || port > 65535 || (input.httpsPort !== undefined && input.httpsPort !== port)) {
           throw new Error('Invalid or conflicting HTTPS port')
         }
         next.httpsPort = port
