@@ -243,12 +243,12 @@ async function createWindow(uiPort, backendPort) {
 
   const targetUrl = `http://127.0.0.1:${uiPort}`
   const session = mainWindow.webContents.session
-  const canCopy = (contents, permission, origin) =>
-    contents === mainWindow?.webContents && permission === 'clipboard-sanitized-write'
+  const allowedPermission = (contents, permission, origin) =>
+    contents === mainWindow?.webContents && ['clipboard-sanitized-write', 'fullscreen'].includes(permission)
       && URL.parse(origin)?.origin === targetUrl
   session.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(canCopy(contents, permission, details.requestingUrl)))
-  session.setPermissionCheckHandler(canCopy)
+    callback(allowedPermission(contents, permission, details.requestingUrl)))
+  session.setPermissionCheckHandler(allowedPermission)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const link = URL.parse(url)

@@ -50,7 +50,7 @@ export class RemoteAccessService {
       this.needsMigration = Boolean(legacy)
       const authToken = record ?? (legacy ? passwordRecord(legacy) : undefined)
       return {
-        enabled: Boolean(parsed.enabled && authToken),
+        enabled: Boolean((parsed.remoteEnabled ?? parsed.enabled) === true && authToken),
         tailnetHost: typeof parsed.tailnetHost === 'string' ? parsed.tailnetHost.trim() : '',
         httpsPort: typeof parsed.httpsPort === 'number' ? parsed.httpsPort : 8443,
         authToken,
@@ -66,16 +66,23 @@ export class RemoteAccessService {
   }
 
   async migrateCredentials(): Promise<void> {
-    if (this.needsMigration) await this.persist(this.data)
+    if (!this.needsMigration) return
+    try {
+      await this.persist(this.data)
+    } catch {
+      // Keep authentication active even when Windows has temporarily locked the file.
+      this.data.enabled = false
+      console.warn('Dashboard credential migration deferred. Remote access disabled until settings can be saved.')
+    }
   }
 
   private async persist(next: RemoteAccessService['data']): Promise<void> {
-    const { authToken, ...settings } = next
+    const { authToken, enabled, ...settings } = next
     const temporary = this.configPath + '.' + randomUUID()
     if (this.writing) throw new Error('Settings update in progress')
     this.writing = true
     try {
-      writeFileSync(temporary, JSON.stringify({ ...settings, passwordRecord: authToken }, null, 2),
+      writeFileSync(temporary, JSON.stringify({ ...settings, remoteEnabled: enabled, passwordRecord: authToken }, null, 2),
         { encoding: 'utf8', mode: 0o600, flag: 'wx', flush: true })
       await renameWithRetry(temporary, this.configPath)
       this.needsMigration = false
