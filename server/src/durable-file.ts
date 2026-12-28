@@ -7,7 +7,7 @@ function retryable(error: unknown): boolean {
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
 }
 
-export async function renameWithRetry(source: string, target: string, attempts = 6): Promise<void> {
+export async function renameWithRetry(source: string, target: string, attempts = 6, beforeRetry?: () => Promise<void>): Promise<void> {
   let delay = 15
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -17,6 +17,7 @@ export async function renameWithRetry(source: string, target: string, attempts =
       if (attempt >= attempts - 1 || !retryable(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, delay))
       delay *= 2
+      await beforeRetry?.()
     }
   }
 }

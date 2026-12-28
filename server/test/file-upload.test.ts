@@ -89,3 +89,19 @@ test('validates mp3 and mp4 media metadata and rejects unsupported formats', asy
     await assert.rejects(service.mediaMeta('../outside.mp4'), FileAccessError)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('repeated workspace saves preserve Unicode and reject stale editor revisions', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-save-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const service = new FileService(root)
+  const name = 'test Ω.txt'
+  const first = await service.create(name, 'initial')
+  let revision = first.file.revision
+  for (let i = 1; i <= 10; i++) {
+    const result = await service.save(name, 'Ω ' + i, revision)
+    revision = result.file.revision
+  }
+  await assert.rejects(service.save(name, 'stale', first.file.revision),
+    (error: unknown) => error instanceof FileAccessError && error.status === 409)
+  assert.equal(await readFile(join(root, name), 'utf8'), 'Ω 10')
+})

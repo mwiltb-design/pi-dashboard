@@ -1,3 +1,4 @@
+import { renameWithRetry } from './durable-file.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
@@ -205,8 +206,13 @@ export class FileService {
       try {
         await writeFile(temporary, content as string, { flag: 'wx', mode: info.mode })
         await chmod(temporary, info.mode)
-        if (contentRevision(await readFile(absolute)) !== expectedRevision) throw new FileAccessError('This file changed while it was being saved. Refresh and try again.', 409)
-        await rename(temporary, absolute)
+        const verifyRevision = async () => {
+          if (contentRevision(await readFile(absolute)) !== expectedRevision) {
+            throw new FileAccessError('This file changed while it was being saved. Refresh and try again.', 409)
+          }
+        }
+        await verifyRevision()
+        await renameWithRetry(temporary, absolute, 6, verifyRevision)
       } catch (error) {
         await unlink(temporary).catch(() => undefined)
         throw error
