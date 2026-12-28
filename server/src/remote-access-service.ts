@@ -1,7 +1,8 @@
 import { passwordRecord, type PasswordRecord } from './auth.js'
 import { randomUUID } from 'node:crypto'
-import { renameWithRetry } from './durable-file.js'
-import { unlinkSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { renameWithRetry, retryFileOperation } from './durable-file.js'
+import { unlink } from 'node:fs/promises'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
@@ -27,23 +28,43 @@ export class RemoteAccessService {
     authToken?: PasswordRecord
   }
 
+  static open(customPath?: string): Promise<RemoteAccessService> {
+    return retryFileOperation(async () => new RemoteAccessService(customPath))
+  }
+
   constructor(customPath?: string) {
     const dataDir = resolve(homedir(), '.pi-dashboard')
-    try { mkdirSync(dataDir, { recursive: true }) } catch {}
+    if (!customPath) mkdirSync(dataDir, { recursive: true })
     this.configPath = customPath ?? resolve(dataDir, 'remote-access.json')
     try {
       this.data = this.load()
-    } catch {
+    } catch (error) {
       // Never silently remove authentication when a protected profile is unreadable.
-      throw new Error('Cannot read remote-access.json. Restore a valid settings file before starting Foci.')
+      throw Object.assign(new Error('Cannot read remote-access.json. Restore a valid settings file before starting Foci.'), {
+        code: (error as NodeJS.ErrnoException).code,
+      })
     }
   }
 
   private load() {
-    if (existsSync(this.configPath)) {
-      const parsed = JSON.parse(readFileSync(this.configPath, 'utf8'))
+    let raw: string | undefined
+    try {
+      raw = readFileSync(this.configPath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    if (raw !== undefined) {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+        || (parsed.authToken !== undefined && typeof parsed.authToken !== 'string')
+        || (parsed.remoteEnabled !== undefined && typeof parsed.remoteEnabled !== 'boolean')
+        || (parsed.enabled !== undefined && typeof parsed.enabled !== 'boolean')
+        || (parsed.tailnetHost !== undefined && typeof parsed.tailnetHost !== 'string')
+        || (parsed.httpsPort !== undefined && (!Number.isInteger(parsed.httpsPort) || parsed.httpsPort < 1 || parsed.httpsPort > 65535))) {
+        throw new Error('Invalid remote access settings')
+      }
       const record = parsed.passwordRecord as PasswordRecord | undefined
-      if (record !== undefined && (!record || !/^[a-f0-9]{32}$/.test(record.salt) || !/^[a-f0-9]{64}$/.test(record.digest))) {
+      if (record !== undefined && (!record || typeof record.salt !== 'string' || typeof record.digest !== 'string' || !/^[a-f0-9]{32}$/.test(record.salt) || !/^[a-f0-9]{64}$/.test(record.digest))) {
         throw new Error('Invalid remote access credential record')
       }
       const legacy = typeof parsed.authToken === 'string' ? parsed.authToken.trim() : ''
@@ -88,7 +109,7 @@ export class RemoteAccessService {
       this.needsMigration = false
       this.data = next
     } catch (error) {
-      try { unlinkSync(temporary) } catch {}
+      await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
       throw error
     } finally {
       this.writing = false
@@ -108,7 +129,7 @@ export class RemoteAccessService {
   }
 
   get(uiPort = 4317): RemoteAccessState {
-    const detected = this.data.enabled ? this.detectTailnetHost() : ''
+    const detected = this.data.enabled && !this.data.tailnetHost ? this.detectTailnetHost() : ''
     const effectiveHost = this.data.tailnetHost || detected
     const httpsPort = this.data.httpsPort || 8443
     const origin = this.getAllowedOrigin() ?? ''
@@ -149,20 +170,25 @@ export class RemoteAccessService {
   }
 
   async update(input: {
-    enabled?: boolean
-    tailnetHost?: string
-    httpsPort?: number
-    password?: string
+    enabled?: unknown
+    tailnetHost?: unknown
+    httpsPort?: unknown
+    password?: unknown
   }, uiPort = 4317): Promise<RemoteAccessState> {
+    if ((input.enabled !== undefined && typeof input.enabled !== 'boolean')
+      || (input.password !== undefined && typeof input.password !== 'string')
+      || (input.tailnetHost !== undefined && typeof input.tailnetHost !== 'string')) throw new Error('Invalid remote access settings')
     const next = { ...this.data }
     if (input.enabled !== undefined) next.enabled = input.enabled
     if (input.httpsPort !== undefined) {
-      if (!Number.isInteger(input.httpsPort) || input.httpsPort < 1 || input.httpsPort > 65535) throw new Error('Invalid HTTPS port')
+      if (typeof input.httpsPort !== 'number' || !Number.isInteger(input.httpsPort) || input.httpsPort < 1 || input.httpsPort > 65535) throw new Error('Invalid HTTPS port')
       next.httpsPort = input.httpsPort
     }
     if (input.tailnetHost !== undefined) {
       const value = input.tailnetHost.trim().toLowerCase().replace(/^https?:\/\//, '')
-      next.tailnetHost = value ? URL.parse('https://' + value)?.hostname ?? '' : ''
+      const parsed = value ? URL.parse('https://' + value) : null
+      if (value && (!parsed || parsed.username || parsed.password)) throw new Error('Configure an exact Tailscale hostname')
+      next.tailnetHost = parsed?.hostname ?? ''
     }
     if (input.password !== undefined) {
       const password = input.password.trim()

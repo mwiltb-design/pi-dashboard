@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { ServerResponse, IncomingMessage } from 'node:http'
 import { Socket } from 'node:net'
 import test from 'node:test'
-import { DashboardAuth } from '../src/auth.js'
+import { DashboardAuth, passwordRecord } from '../src/auth.js'
 import { resolveExecutable } from '../src/process-control.js'
 
 test('rotating or clearing credentials revokes existing dashboard sessions', async () => {
@@ -35,4 +35,32 @@ test('browser origins must match configured scheme, hostname and port', () => {
   for (const origin of [undefined, 'null', 'http://localhost:4317', 'http://127.0.0.1:4500', 'http://fixture.example:8443']) {
     assert.equal(auth.originAllowed({ headers: { origin } }, allowed), false)
   }
+})
+
+test('HTTPS cookie attributes require an exact authority including non-default ports', async () => {
+  const auth = new DashboardAuth('fixture')
+  for (const host of [undefined, '', 'desktop.ts.net/', 'desktop.ts.net:444', 'DESKTOP.ts.net:443', 'desktop.ts.net']) {
+    const response = new ServerResponse(new IncomingMessage(new Socket()))
+    assert.ok(await auth.login({ headers: { origin: 'https://desktop.ts.net', host } }, response, 'fixture'))
+    assert.equal(String(response.getHeader('set-cookie')).includes('; Secure'), host === 'DESKTOP.ts.net:443' || host === 'desktop.ts.net')
+  }
+})
+
+test('hashed logins retain equivalent records, limit pending work and reject rotation in flight', async () => {
+  const record = passwordRecord('fixture')
+  const auth = new DashboardAuth(record)
+  const response = () => new ServerResponse(new IncomingMessage(new Socket()))
+  const request = { headers: {} }
+  const first = response()
+  assert.ok(await auth.login(request, first, 'fixture'))
+  const session = { headers: { cookie: String(first.getHeader('set-cookie')).split(';')[0] } }
+  auth.setToken({ ...record })
+  assert.ok(auth.authenticate(session))
+  const pending = [auth.login(request, response(), 'fixture'), auth.login(request, response(), 'fixture')]
+  assert.ok(auth.busy)
+  assert.equal(await auth.login(request, response(), 'fixture'), false)
+  auth.setToken(passwordRecord('replacement'))
+  assert.deepEqual(await Promise.all(pending), [false, false])
+  assert.equal(auth.busy, false)
+  assert.equal(auth.authenticate(session), false)
 })

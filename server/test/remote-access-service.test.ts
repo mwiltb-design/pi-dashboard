@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { RemoteAccessService } from '../src/remote-access-service.js'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import promises from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import fs, { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -116,4 +118,71 @@ test('unreadable settings fail closed and leave the source file intact', (t) => 
   writeFileSync(path, '{')
   assert.throws(() => new RemoteAccessService(path), /Restore a valid settings file/)
   assert.equal(readFileSync(path, 'utf8'), '{')
+})
+
+test('invalid settings cannot silently discard authentication or change the saved profile', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'remote-types-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  const service = await RemoteAccessService.open(path)
+  await service.update({ password: 'fixture' })
+  const original = readFileSync(path, 'utf8')
+  for (const input of [{ enabled: 'false' }, { password: 1 }, { tailnetHost: [] }]) {
+    await assert.rejects(service.update(input), /Invalid remote access settings/)
+  }
+  assert.equal(readFileSync(path, 'utf8'), original)
+  for (const invalid of [[], { authToken: 1 }, { httpsPort: 70000 }, { passwordRecord: { salt: ['a'.repeat(32)], digest: 'b'.repeat(64) } }]) {
+    writeFileSync(path, JSON.stringify(invalid))
+    await assert.rejects(RemoteAccessService.open(path), /Restore a valid settings file/)
+  }
+})
+
+test('startup retries transient read locks without losing the protected profile', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'remote-locked-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  writeFileSync(path, JSON.stringify({ authToken: 'fixture' }))
+  const read = fs.readFileSync
+  let attempts = 0
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === path && ++attempts === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    return read(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const service = await RemoteAccessService.open(path)
+    assert.equal(attempts, 2)
+    assert.ok(service.getToken())
+    await service.migrateCredentials()
+    assert.equal((await RemoteAccessService.open(path)).getToken()?.digest, service.getToken()?.digest)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
+
+test('a failed migration preserves the legacy file, disables remote access and permits retry', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'migration-retry-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  const legacy = JSON.stringify({ enabled: true, authToken: 'fixture', tailnetHost: 'fixture.example.ts.net' })
+  writeFileSync(path, legacy)
+  const service = await RemoteAccessService.open(path)
+  t.mock.method(promises, 'rename', async () => { throw Object.assign(new Error('fixture'), { code: 'EPERM' }) })
+  syncBuiltinESMExports()
+  try {
+    await service.migrateCredentials()
+    assert.equal(service.getAllowedOrigin(), undefined)
+    assert.ok(service.getToken())
+    assert.equal(readFileSync(path, 'utf8'), legacy)
+    assert.deepEqual(fs.readdirSync(folder), ['remote-access.json'])
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  await service.migrateCredentials()
+  const saved = JSON.parse(readFileSync(path, 'utf8'))
+  assert.equal(saved.remoteEnabled, false)
+  assert.equal(saved.authToken, undefined)
+  assert.equal(saved.passwordRecord.digest, service.getToken()?.digest)
 })

@@ -38,7 +38,8 @@ export class DashboardAuth {
   }
 
   get busy(): boolean {
-    return this.pending >= 4
+    // Leave capacity for filesystem work in the default libuv pool.
+    return this.pending >= 2
   }
 
   get enabled(): boolean {
@@ -51,6 +52,8 @@ export class DashboardAuth {
 
   setToken(token: string | PasswordRecord | undefined): void {
     const clean = typeof token === 'string' ? token.trim() : token
+    if (clean && typeof clean !== 'string' && this.token && typeof this.token !== 'string'
+      && clean.salt === this.token.salt && clean.digest === this.token.digest) return
     if ((clean || undefined) !== this.token) this.sessions.clear()
     this.token = clean ? clean : undefined
   }
@@ -107,7 +110,9 @@ export class DashboardAuth {
 
   private isSecure(request: { headers: IncomingHttpHeaders }): boolean {
     const origin = URL.parse(request.headers.origin ?? '')
-    return origin?.protocol === 'https:' && origin.host === URL.parse('https://' + request.headers.host)?.host
+    const host = request.headers.host?.toLowerCase()
+    if (!host || origin?.protocol !== 'https:' || origin.origin !== request.headers.origin) return false
+    return host === origin.host || (!origin.port && host === origin.host + ':443')
   }
 }
 

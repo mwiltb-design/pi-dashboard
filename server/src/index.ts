@@ -122,7 +122,7 @@ const pluginLocalRepositoryRoot = process.env.PI_DASHBOARD_PLUGIN_LOCAL_REPOSITO
 const terminalSocketPath = process.env.PI_DASHBOARD_TERMINAL_SOCKET ?? resolve(tmpdir(), `pi-terminal-${workspaceKey}/terminal.sock`)
 let workerStorePath = process.env.PI_DASHBOARD_WORKER_STORE_PATH ?? resolve(projectDataDir, 'worker-tasks.json')
 let workerArchivePath = process.env.PI_DASHBOARD_WORKER_ARCHIVE_PATH ?? resolve(projectDataDir, 'worker-tasks-archive.json')
-const remoteAccess = new RemoteAccessService()
+const remoteAccess = await RemoteAccessService.open()
 await remoteAccess.migrateCredentials()
 const allowedOrigins = new Set(
   (process.env.PI_DASHBOARD_ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5190,http://127.0.0.1:5190,http://localhost:5184,http://127.0.0.1:5184')
@@ -1648,12 +1648,7 @@ async function handleHttp(request: IncomingMessage, response: ServerResponse): P
     const previousToken = remoteAccess.getToken()
     let updated
     try {
-      updated = await remoteAccess.update({
-        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
-        tailnetHost: typeof body.tailnetHost === 'string' ? body.tailnetHost : undefined,
-        httpsPort: typeof body.httpsPort === 'number' ? body.httpsPort : undefined,
-        password: typeof body.password === 'string' ? body.password : undefined,
-      }, activePort)
+      updated = await remoteAccess.update(body, activePort)
     } catch {
       json(response, 400, { error: 'Check the remote password, Tailscale hostname, HTTPS port and settings file permissions.' })
       return
