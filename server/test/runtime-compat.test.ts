@@ -1,14 +1,20 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import {
+
+// This file runs in its own node:test process. Isolate the module-level settings path.
+const home = mkdtempSync(join(tmpdir(), 'foci-runtime-'))
+process.env.HOME = process.env.USERPROFILE = home
+delete process.env.PI_CLI_PATH
+after(() => rmSync(home, { recursive: true, force: true }))
+const {
   resolvePiCli,
   resolvePiLaunchConfig,
   getCustomPiPath,
   setCustomPiPath,
-} from '../src/runtime-compat.js'
+} = await import('../src/runtime-compat.js')
 
 test('resolvePiCli resolves Pi coding agent by default', () => {
   const previousEnv = process.env.PI_CLI_PATH

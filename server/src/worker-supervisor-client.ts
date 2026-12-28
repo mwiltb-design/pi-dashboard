@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { link, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { link, mkdir, open, readFile, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -49,7 +49,13 @@ async function tokenFor(dataDir: string): Promise<string> {
     }
     return await readToken()
   } finally {
-    await unlink(temporary)
+    await rm(temporary, { force: true, recursive: false }).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EBUSY' && error.code !== 'EPERM') throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+      await rm(temporary, { force: true })
+    }).catch(() => {
+      process.emitWarning('Unable to remove temporary supervisor file')
+    })
   }
 }
 

@@ -21,6 +21,7 @@ if (!configPath) throw new Error('Worker supervisor requires --config')
 const config = JSON.parse(await readFile(configPath, 'utf8')) as WorkerSupervisorConfig
 if (config.schemaVersion !== 1 || !config.dataDir || !config.workspace) throw new Error('Worker supervisor configuration is invalid')
 const token = (await readFile(`${config.dataDir}/worker-supervisor.token`, 'utf8')).trim()
+if (!token) throw new Error('Supervisor token file is empty')
 const pipePath = supervisorPipePath(config.dataDir)
 const rules = new WorkerRulesService(config.rulesRoot)
 const coordinator = new WorkerCoordinator({
