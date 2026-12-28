@@ -2,6 +2,7 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, existsSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join, toNamespacedPath } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 
 // This file runs in its own node:test process. Isolate the module-level settings path.
@@ -124,7 +125,12 @@ test('Windows npm Pi paths resolve only the adjacent package entry without runni
   assert.equal(validatedPiPath(shim), undefined)
   const entry = join(dist, 'cli.js')
   writeFileSync(entry, '')
-  assert.ok(validatedPiPath(toNamespacedPath(entry)))
+  assert.equal(validatedPiPath(toNamespacedPath(entry)), entry)
+  const bin = join(prefix, 'node_modules/.bin')
+  mkdirSync(bin)
+  const localShim = join(bin, 'pi.cmd')
+  writeFileSync(localShim, 'fixture')
+  assert.equal(validatedPiPath(localShim), entry)
   process.env.PI_CLI_PATH = '  ' + shim + '  '
   try {
     const launch = resolvePiLaunchConfig(['--mode', 'rpc'])
@@ -133,6 +139,27 @@ test('Windows npm Pi paths resolve only the adjacent package entry without runni
     assert.equal(launch.source, 'env')
     assert.equal(launch.isElectronBinary, Boolean(process.versions.electron))
     assert.deepEqual(launch.args.slice(-3), [entry, '--mode', 'rpc'])
+  } finally {
+    delete process.env.PI_CLI_PATH
+  }
+})
+
+test('Windows extended drive paths launch a fixture through the selected runtime', { skip: process.platform !== 'win32' }, () => {
+  const folder = join(home, 'long Ω path', 'nested-'.repeat(17), 'nested-'.repeat(17))
+  mkdirSync(folder, { recursive: true })
+  const entry = join(folder, 'fixture.cjs')
+  assert.ok(entry.length > 260)
+  writeFileSync(entry, "process.stdout.write(process.argv[2])")
+  process.env.PI_CLI_PATH = toNamespacedPath(entry)
+  try {
+    const launch = resolvePiLaunchConfig(['fixture OK'])
+    assert.equal(launch.cliPath, entry)
+    assert.equal(launch.command, process.execPath)
+    const output = execFileSync(launch.command, launch.args, {
+      encoding: 'utf8', timeout: 10000, windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    })
+    assert.equal(output, 'fixture OK')
   } finally {
     delete process.env.PI_CLI_PATH
   }

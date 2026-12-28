@@ -52,8 +52,15 @@ export function validatedPiPath(input: string): string | undefined {
   }
   if (process.platform === 'win32' && !localDrive(input)) return
   // An npm launcher identifies the installation. Never interpret or execute its batch contents.
-  if (process.platform === 'win32' && basename(input).toLowerCase() === 'pi.cmd' && existsSync(input)) {
-    input = resolve(dirname(input), 'node_modules/@earendil-works/pi-coding-agent/dist/cli.js')
+  if (process.platform === 'win32' && basename(input).toLowerCase() === 'pi.cmd') {
+    try {
+      const shim = realpathSync(input)
+      if (!localDrive(shim) || basename(shim).toLowerCase() !== 'pi.cmd' || !statSync(shim).isFile()) return
+      const bin = dirname(shim)
+      const modules = basename(bin).toLowerCase() === '.bin' && basename(dirname(bin)).toLowerCase() === 'node_modules'
+        ? dirname(bin) : resolve(bin, 'node_modules')
+      input = resolve(modules, '@earendil-works/pi-coding-agent/dist/cli.js')
+    } catch { return }
   }
   const permitted = (file: string) => {
     const extension = extname(file).toLowerCase()
@@ -65,7 +72,8 @@ export function validatedPiPath(input: string): string | undefined {
   if (!permitted(input)) return
   try {
     const file = realpathSync(input)
-    if (permitted(file) && statSync(file).isFile()) return file
+    if (!permitted(file) || !statSync(file).isFile()) return
+    return process.platform === 'win32' && file.startsWith('\\\\?\\') ? file.slice(4) : file
   } catch {}
 }
 
