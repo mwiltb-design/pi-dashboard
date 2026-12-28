@@ -131,7 +131,7 @@ test('invalid settings cannot silently discard authentication or change the save
     await assert.rejects(service.update(input), /Invalid remote access settings/)
   }
   assert.equal(readFileSync(path, 'utf8'), original)
-  for (const invalid of [[], { authToken: 1 }, { httpsPort: 70000 }, { passwordRecord: { salt: ['a'.repeat(32)], digest: 'b'.repeat(64) } }]) {
+  for (const invalid of [[], { authToken: 1 }, { passwordRecord: { salt: ['a'.repeat(32)], digest: 'b'.repeat(64) } }]) {
     writeFileSync(path, JSON.stringify(invalid))
     await assert.rejects(RemoteAccessService.open(path), /Restore a valid settings file/)
   }
@@ -185,4 +185,66 @@ test('a failed migration preserves the legacy file, disables remote access and p
   assert.equal(saved.remoteEnabled, false)
   assert.equal(saved.authToken, undefined)
   assert.equal(saved.passwordRecord.digest, service.getToken()?.digest)
+})
+
+test('legacy port metadata preserves authentication but requires explicit remote reconfiguration', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'legacy-port-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  for (const httpsPort of [0, '8443', 70000, 3.5, null]) {
+    writeFileSync(path, JSON.stringify({ enabled: true, tailnetHost: 'fixture.example.ts.net', authToken: 'fixture', httpsPort }))
+    const service = await RemoteAccessService.open(path)
+    assert.ok(service.getToken())
+    assert.equal(service.get().httpsPort, 8443)
+    assert.equal(service.get().enabled, false)
+    await service.migrateCredentials()
+    assert.equal((await RemoteAccessService.open(path)).getAllowedOrigin(), undefined)
+  }
+  writeFileSync(path, JSON.stringify({ remoteEnabled: true, tailnetHost: 'fixture.example.ts.net' }))
+  assert.equal((await RemoteAccessService.open(path)).get().enabled, false)
+})
+
+test('mixed profiles retain the saved verifier and retry a transient migration write automatically', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'mixed-profile-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  const first = await RemoteAccessService.open(path)
+  await first.update({ enabled: true, tailnetHost: 'fixture.example.ts.net', password: 'new fixture' })
+  const saved = JSON.parse(readFileSync(path, 'utf8'))
+  writeFileSync(path, JSON.stringify({ ...saved, authToken: 'old fixture' }))
+  const service = await RemoteAccessService.open(path)
+  const write = fs.writeFileSync
+  let writes = 0
+  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
+    if (++writes === 1) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    return write(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    await service.migrateCredentials()
+    assert.equal(writes, 2)
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), saved)
+    assert.equal(service.getAllowedOrigin(), first.getAllowedOrigin())
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+})
+
+test('pasted URLs preserve explicit ports and invalid or conflicting settings leave the profile unchanged', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'host-port-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const path = join(folder, 'remote-access.json')
+  const service = await RemoteAccessService.open(path)
+  const result = await service.update({ enabled: true, password: 'fixture', tailnetHost: 'https://Fixture.Example.ts.net:443/project' })
+  assert.equal(result.httpsPort, 443)
+  assert.equal(result.allowedOrigin, 'https://fixture.example.ts.net')
+  const original = readFileSync(path, 'utf8')
+  for (const tailnetHost of ['https://', '///fixture.example.ts.net', 'fixture.example.ts.net:0', 'fixture.example.ts.net:8443', 'not a host', 'other@fixture.example.ts.net', 'fixture-.example.ts.net']) {
+    await assert.rejects(service.update({ tailnetHost, httpsPort: 443 }), /hostname|port/)
+  }
+  for (const value of [null, [], 'invalid']) {
+    await assert.rejects(service.update(value as never), /Invalid remote access settings/)
+  }
+  assert.equal(readFileSync(path, 'utf8'), original)
 })

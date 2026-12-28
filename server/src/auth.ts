@@ -111,7 +111,9 @@ export class DashboardAuth {
   private isSecure(request: { headers: IncomingHttpHeaders }): boolean {
     const origin = URL.parse(request.headers.origin ?? '')
     const host = request.headers.host?.toLowerCase()
-    if (!host || origin?.protocol !== 'https:' || origin.origin !== request.headers.origin) return false
+    if (!host || origin?.protocol !== 'https:') return false
+    const rawOrigin = request.headers.origin?.toLowerCase()
+    if (rawOrigin !== origin.origin && (origin.port || rawOrigin !== origin.origin + ':443')) return false
     return host === origin.host || (!origin.port && host === origin.host + ':443')
   }
 }

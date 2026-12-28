@@ -64,3 +64,10 @@ test('hashed logins retain equivalent records, limit pending work and reject rot
   assert.equal(auth.busy, false)
   assert.equal(auth.authenticate(session), false)
 })
+
+test('HTTPS cookie protection handles host casing and an explicit default origin port', async () => {
+  const auth = new DashboardAuth('fixture')
+  const response = new ServerResponse(new IncomingMessage(new Socket()))
+  await auth.login({ headers: { host: 'fixture.example.ts.net', origin: 'https://Fixture.Example.ts.net:443' } }, response, 'fixture')
+  assert.match(String(response.getHeader('set-cookie')), /; Secure/)
+})

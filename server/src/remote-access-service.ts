@@ -7,6 +7,10 @@ import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
+function isTailnetHost(host: string): boolean {
+  return host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/i.test(host)
+}
+
 export interface RemoteAccessState {
   enabled: boolean
   tailnetHost: string
@@ -40,7 +44,7 @@ export class RemoteAccessService {
       this.data = this.load()
     } catch (error) {
       // Never silently remove authentication when a protected profile is unreadable.
-      throw Object.assign(new Error('Cannot read remote-access.json. Restore a valid settings file before starting Foci.'), {
+      throw Object.assign(new Error('Cannot read remote-access.json. Check file locks and permissions first. Restore a valid settings file only if it is damaged.'), {
         code: (error as NodeJS.ErrnoException).code,
       })
     }
@@ -59,21 +63,24 @@ export class RemoteAccessService {
         || (parsed.authToken !== undefined && typeof parsed.authToken !== 'string')
         || (parsed.remoteEnabled !== undefined && typeof parsed.remoteEnabled !== 'boolean')
         || (parsed.enabled !== undefined && typeof parsed.enabled !== 'boolean')
-        || (parsed.tailnetHost !== undefined && typeof parsed.tailnetHost !== 'string')
-        || (parsed.httpsPort !== undefined && (!Number.isInteger(parsed.httpsPort) || parsed.httpsPort < 1 || parsed.httpsPort > 65535))) {
+        || (parsed.tailnetHost !== undefined && typeof parsed.tailnetHost !== 'string')) {
         throw new Error('Invalid remote access settings')
       }
+      // Never enable a different endpoint implicitly when recovering legacy port metadata.
+      const port = parsed.httpsPort === undefined ? 8443 : parsed.httpsPort
+      const validPort = Number.isInteger(port) && port >= 1 && port <= 65535
       const record = parsed.passwordRecord as PasswordRecord | undefined
       if (record !== undefined && (!record || typeof record.salt !== 'string' || typeof record.digest !== 'string' || !/^[a-f0-9]{32}$/.test(record.salt) || !/^[a-f0-9]{64}$/.test(record.digest))) {
         throw new Error('Invalid remote access credential record')
       }
+      const tailnetHost = typeof parsed.tailnetHost === 'string' ? parsed.tailnetHost.trim() : ''
       const legacy = typeof parsed.authToken === 'string' ? parsed.authToken.trim() : ''
       this.needsMigration = Boolean(legacy)
       const authToken = record ?? (legacy ? passwordRecord(legacy) : undefined)
       return {
-        enabled: Boolean((parsed.remoteEnabled ?? parsed.enabled) === true && authToken),
-        tailnetHost: typeof parsed.tailnetHost === 'string' ? parsed.tailnetHost.trim() : '',
-        httpsPort: typeof parsed.httpsPort === 'number' ? parsed.httpsPort : 8443,
+        enabled: Boolean(validPort && isTailnetHost(tailnetHost) && (parsed.remoteEnabled ?? parsed.enabled) === true && authToken),
+        tailnetHost,
+        httpsPort: validPort ? port : 8443,
         authToken,
       }
     }
@@ -89,7 +96,8 @@ export class RemoteAccessService {
   async migrateCredentials(): Promise<void> {
     if (!this.needsMigration) return
     try {
-      await this.persist(this.data)
+      // Retry the whole write once, including temporary file creation, before serving requests.
+      await retryFileOperation(() => this.persist(this.data), 2)
     } catch {
       // Keep authentication active even when Windows has temporarily locked the file.
       this.data.enabled = false
@@ -160,7 +168,7 @@ export class RemoteAccessService {
   }
 
   getAllowedOrigin(): string | undefined {
-    if (!this.data.enabled || !this.data.authToken || !/^(?:[a-z0-9][a-z0-9-]*\.)+ts\.net$/i.test(this.data.tailnetHost)) return undefined
+    if (!this.data.enabled || !this.data.authToken || !isTailnetHost(this.data.tailnetHost)) return undefined
     return URL.parse('https://' + this.data.tailnetHost + ':' + (this.data.httpsPort || 8443))?.origin
   }
 
@@ -175,7 +183,8 @@ export class RemoteAccessService {
     httpsPort?: unknown
     password?: unknown
   }, uiPort = 4317): Promise<RemoteAccessState> {
-    if ((input.enabled !== undefined && typeof input.enabled !== 'boolean')
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || (input.enabled !== undefined && typeof input.enabled !== 'boolean')
       || (input.password !== undefined && typeof input.password !== 'string')
       || (input.tailnetHost !== undefined && typeof input.tailnetHost !== 'string')) throw new Error('Invalid remote access settings')
     const next = { ...this.data }
@@ -185,10 +194,18 @@ export class RemoteAccessService {
       next.httpsPort = input.httpsPort
     }
     if (input.tailnetHost !== undefined) {
-      const value = input.tailnetHost.trim().toLowerCase().replace(/^https?:\/\//, '')
-      const parsed = value ? URL.parse('https://' + value) : null
-      if (value && (!parsed || parsed.username || parsed.password)) throw new Error('Configure an exact Tailscale hostname')
-      next.tailnetHost = parsed?.hostname ?? ''
+      const value = input.tailnetHost.trim().toLowerCase()
+      // Accept pasted dashboard links, but never silently discard an explicit port.
+      const match = /^(?:https?:\/\/)?([a-z0-9.-]+)(?::([0-9]{1,5}))?(?:[/?#][^\\\s]*)?$/.exec(value)
+      if (value && !match) throw new Error('Configure an exact Tailscale hostname')
+      if (match?.[2]) {
+        const port = Number(match[2])
+        if (port < 1 || port > 65535 || (input.httpsPort !== undefined && input.httpsPort !== port)) {
+          throw new Error('Invalid or conflicting HTTPS port')
+        }
+        next.httpsPort = port
+      }
+      next.tailnetHost = match?.[1] ?? ''
     }
     if (input.password !== undefined) {
       const password = input.password.trim()
@@ -198,7 +215,7 @@ export class RemoteAccessService {
     if (next.enabled) {
       if (!next.authToken) throw new Error('Remote access requires a password')
       next.tailnetHost ||= this.detectTailnetHost()
-      if (!/^(?:[a-z0-9][a-z0-9-]*\.)+ts\.net$/i.test(next.tailnetHost)) throw new Error('Configure an exact Tailscale hostname')
+      if (!isTailnetHost(next.tailnetHost)) throw new Error('Configure an exact Tailscale hostname')
     }
     await this.persist(next)
     return this.get(uiPort)
