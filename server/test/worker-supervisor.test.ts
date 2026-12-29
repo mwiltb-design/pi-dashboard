@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -26,6 +26,8 @@ test('one named-pipe supervisor owns a data directory and secondary clients reco
   const second = new WorkerSupervisorClient(config)
   try {
     await Promise.all([first.initialize(), second.initialize()])
+    const initialToken = await readFile(join(dataDir, 'worker-supervisor.token'), 'utf8')
+    assert.match(initialToken.trim(), /^[A-Za-z0-9_-]{43}$/)
     const [firstInfo, secondInfo] = await Promise.all([first.info(), second.info()])
     assert.equal(firstInfo.pid, secondInfo.pid)
     const snapshot = await second.snapshot()
@@ -38,6 +40,7 @@ test('one named-pipe supervisor owns a data directory and secondary clients reco
     const restartedInfo = await second.info()
     assert.deepEqual(restartedSnapshot.tasks, [])
     assert.notEqual(restartedInfo.pid, firstInfo.pid)
+    assert.equal(await readFile(join(dataDir, 'worker-supervisor.token'), 'utf8'), initialToken)
   } finally {
     await first.shutdown().catch(() => undefined)
     await new Promise((resolve) => setTimeout(resolve, 250))

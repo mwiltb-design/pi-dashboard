@@ -3,7 +3,7 @@
   "appId": "dev.focidashboard.desktop",
   "productName": "Foci Dashboard",
   "copyright": "Copyright © 2026 mwiltb-design",
-  "electronVersion": "33.4.11",
+  "electronVersion": "45.8.2",
   "npmRebuild": false,
   "directories": {
     "output": "dist"
@@ -39,22 +39,6 @@
       "to": "server/package.json"
     },
     {
-      "from": "node_modules/@homebridge",
-      "to": "server/node_modules/@homebridge"
-    },
-    {
-      "from": "node_modules/@homebridge",
-      "to": "node_modules/@homebridge"
-    },
-    {
-      "from": "node_modules/@earendil-works",
-      "to": "node_modules/@earendil-works"
-    },
-    {
-      "from": "node_modules/@earendil-works",
-      "to": "server/node_modules/@earendil-works"
-    },
-    {
       "from": "ui/dist",
       "to": "ui/dist"
     },
@@ -75,7 +59,9 @@
     "target": [
       {
         "target": "nsis",
-        "arch": ["x64"]
+        "arch": [
+          "x64"
+        ]
       }
     ],
     "icon": "assets/icon.ico"

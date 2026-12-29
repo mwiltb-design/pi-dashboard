@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { terminateProcessTree } from '../src/process-control.js'
+import { WebSocket } from 'ws'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,6 +44,14 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
   writeFileSync(join(uiRoot, 'assets', 'app.js'), 'window.dashboardTest = true', 'utf8')
   writeFileSync(join(profileRoot, 'remote-access.json'), JSON.stringify({ enabled: true, authToken: token }), 'utf8')
 
+  const mockPi = join(tempRoot, 'mock-pi.cjs')
+  writeFileSync(mockPi, [
+    "const lines = require('node:readline').createInterface({ input: process.stdin })",
+    "lines.on('line', line => {",
+    "  const { id, type } = JSON.parse(line)",
+    "  console.log(JSON.stringify({ id, type: 'response', command: type, success: true, data: {} }))",
+    "})",
+  ].join('\n'))
   const port = await unusedPort()
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: serverDir,
@@ -53,7 +63,7 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
       APPDATA: join(tempRoot, 'AppData', 'Roaming'),
       LOCALAPPDATA: join(tempRoot, 'AppData', 'Local'),
       PORT: String(port),
-      HOST: '127.0.0.1',
+      PI_CLI_PATH: mockPi,
       PI_DASHBOARD_UI_DIST: uiRoot,
       PI_DASHBOARD_WORKSPACE: workspaceRoot,
       PI_AGENT_DIR: join(tempRoot, '.pi', 'agent'),
@@ -67,11 +77,11 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
 
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM')
+      await terminateProcessTree(child)
       await waitForExit(child)
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     }
-    rmSync(tempRoot, { recursive: true, force: true })
+    rmSync(tempRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
   })
 
   const baseUrl = `http://127.0.0.1:${port}`
@@ -89,8 +99,11 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
   assert.equal(statusResponse.status, 200)
   assert.deepEqual(await statusResponse.json(), { enabled: true, authenticated: false })
 
+  const foreign = await fetch(baseUrl + '/api/auth/status', { headers: { origin: 'http://localhost:61234' } })
+  assert.equal(foreign.status, 403)
   const page = await fetch(baseUrl)
   assert.equal(page.status, 200)
+  assert.match(page.headers.get('content-security-policy') ?? '', /script-src 'self'/)
   assert.match(page.headers.get('content-type') ?? '', /text\/html/)
   assert.match(await page.text(), /Test Dashboard/)
 
@@ -100,6 +113,9 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
 
   const protectedResponse = await fetch(`${baseUrl}/api/sessions`)
   assert.equal(protectedResponse.status, 401)
+
+  const rejected = new WebSocket(baseUrl.replace('http:', 'ws:') + '/ws', { origin: baseUrl })
+  await assert.rejects(once(rejected, 'open'), /403/)
 
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
@@ -111,4 +127,13 @@ test('packaged UI can load before auth while API remains protected', { timeout: 
   assert.ok(cookie)
   const authenticatedStatus = await fetch(`${baseUrl}/api/auth/status`, { headers: { cookie: cookie.split(';')[0] } })
   assert.deepEqual(await authenticatedStatus.json(), { enabled: true, authenticated: true })
+  const headers = { cookie: cookie.split(';')[0], origin: baseUrl }
+  const socket = new WebSocket(baseUrl.replace('http:', 'ws:') + '/ws', { headers })
+  await once(socket, 'open')
+  const closed = once(socket, 'close')
+  const logout = await fetch(baseUrl + '/api/auth/logout', { method: 'POST', headers })
+  assert.equal(logout.status, 200)
+  await closed
+  const expired = await fetch(baseUrl + '/api/sessions', { headers })
+  assert.equal(expired.status, 401)
 })

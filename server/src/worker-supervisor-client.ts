@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, open, readFile } from 'node:fs/promises'
+import { link, mkdir, open, readFile, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -21,19 +21,41 @@ export function supervisorPipePath(dataDir: string): string {
 async function tokenFor(dataDir: string): Promise<string> {
   await mkdir(dataDir, { recursive: true })
   const path = join(dataDir, 'worker-supervisor.token')
+  const readToken = async () => {
+    const value = (await readFile(path, 'utf8')).trim()
+    if (!value) throw new Error('Supervisor token file is empty')
+    return value
+  }
   try {
-    return (await readFile(path, 'utf8')).trim()
+    return await readToken()
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-  const token = randomBytes(32).toString('base64url')
+
+  // Publish a fully written file without replacing a concurrent creator's token.
+  const temporary = path + '.' + randomUUID()
+  const handle = await open(temporary, 'wx', 0o600)
   try {
-    const handle = await open(path, 'wx', 0o600)
-    try { await handle.writeFile(`${token}\n`) } finally { await handle.close() }
-    return token
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    return (await readFile(path, 'utf8')).trim()
+    try {
+      await handle.writeFile(randomBytes(32).toString('base64url') + '\n')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      await link(temporary, path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    return await readToken()
+  } finally {
+    await rm(temporary, { force: true, recursive: false }).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EBUSY' && error.code !== 'EPERM') throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+      await rm(temporary, { force: true })
+    }).catch(() => {
+      process.emitWarning('Unable to remove temporary supervisor file')
+    })
   }
 }
 

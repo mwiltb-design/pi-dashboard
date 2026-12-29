@@ -7,18 +7,21 @@ function retryable(error: unknown): boolean {
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
 }
 
-export async function renameWithRetry(source: string, target: string, attempts = 6): Promise<void> {
+export async function retryFileOperation<T>(operation: () => Promise<T>, attempts = 6): Promise<T> {
   let delay = 15
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await rename(source, target)
-      return
+      return await operation()
     } catch (error) {
       if (attempt >= attempts - 1 || !retryable(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, delay))
       delay *= 2
     }
   }
+}
+
+export function renameWithRetry(source: string, target: string): Promise<void> {
+  return retryFileOperation(() => rename(source, target))
 }
 
 export async function atomicWriteFile(path: string, contents: string | Buffer, mode = 0o600): Promise<void> {

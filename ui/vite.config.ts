@@ -8,9 +8,9 @@ const backend = `http://127.0.0.1:${backendPort}`
 const customHosts = (process.env.DASHBOARD_ALLOWED_HOSTS ?? '')
   .split(',')
   .map((host) => host.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/:.*$/, ''))
-  .filter(Boolean)
+  .filter(host => /^[a-z0-9][a-z0-9.-]*$/.test(host))
 
-const allowedHosts = [...new Set(['localhost', '127.0.0.1', ...customHosts, '.ts.net'])]
+const allowedHosts = [...new Set(['localhost', '127.0.0.1', ...customHosts])]
 
 const proxy = {
   '/api': backend,
@@ -21,11 +21,13 @@ const proxy = {
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: '127.0.0.1',
     port,
     allowedHosts,
     proxy,
   },
   preview: {
+    host: '127.0.0.1',
     port,
     allowedHosts,
     proxy,

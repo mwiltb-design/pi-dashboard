@@ -1,7 +1,7 @@
 const { app, BrowserWindow, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
-const { spawn, fork, execSync } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
 const http = require('node:http')
 const net = require('node:net')
 
@@ -77,7 +77,7 @@ function killChild(child) {
   if (!child || !child.pid) return
   try {
     if (process.platform === 'win32') {
-      execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' })
+      execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
     } else {
       child.kill('SIGTERM')
     }
@@ -135,6 +135,7 @@ async function startServices() {
     NODE_ENV: runPackaged ? 'production' : (process.env.NODE_ENV || 'development'),
     PI_DASHBOARD_WORKSPACE: workspacePath,
     PI_DASHBOARD_ALLOWED_ORIGINS: mergedOrigins,
+    PI_DASHBOARD_PACKAGED: app.isPackaged ? '1' : '0',
     DASHBOARD_BACKEND_URL: `http://127.0.0.1:${backendPort}`,
     ...(uiDist ? { PI_DASHBOARD_UI_DIST: uiDist } : {}),
     ...(nodePathCandidates ? { NODE_PATH: nodePathCandidates } : {}),
@@ -181,23 +182,20 @@ async function startServices() {
 
     frontendProcess = null
   } else {
-    // Development fallback using npx
-    const npxCmd = isWindows ? 'npx.cmd' : 'npx'
-
-    backendProcess = spawn(npxCmd, ['tsx', 'src/index.ts'], {
+    // Use the installed tools without npx downloads or a command shell.
+    const cli = (name, file) => path.join(path.dirname(require.resolve(name + '/package.json', { paths: [path.join(ROOT_DIR, name === 'vite' ? 'ui' : 'server'), ROOT_DIR] })), file)
+    backendProcess = spawn(process.execPath, [cli('tsx', 'dist/cli.mjs'), 'src/index.ts'], {
       cwd: path.join(ROOT_DIR, 'server'),
-      env,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: 'ignore',
       windowsHide: true,
-      shell: isWindows,
     })
 
-    frontendProcess = spawn(npxCmd, ['vite', '--port', String(uiPort), '--host', '127.0.0.1'], {
+    frontendProcess = spawn(process.execPath, [cli('vite', 'bin/vite.js'), '--port', String(uiPort), '--host', '127.0.0.1'], {
       cwd: path.join(ROOT_DIR, 'ui'),
-      env: { ...env, VITE_BACKEND_PORT: String(backendPort) },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', VITE_BACKEND_PORT: String(backendPort) },
       stdio: 'ignore',
       windowsHide: true,
-      shell: isWindows,
     })
   }
 
@@ -239,16 +237,35 @@ async function createWindow(uiPort, backendPort) {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
     },
   })
 
+  const targetUrl = `http://127.0.0.1:${uiPort}`
+  const session = mainWindow.webContents.session
+  const allowedPermission = (contents, permission, origin) =>
+    contents === mainWindow?.webContents && ['clipboard-sanitized-write', 'fullscreen'].includes(permission)
+      && URL.parse(origin)?.origin === targetUrl
+  session.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(allowedPermission(contents, permission, details.requestingUrl)))
+  session.setPermissionCheckHandler(allowedPermission)
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    const link = URL.parse(url)
+    if (link?.protocol === 'https:' && !link.username && !link.password) {
+      void shell.openExternal(link.href).catch(() => console.warn('Unable to open external link'))
+    }
     return { action: 'deny' }
   })
 
   const backendUrl = `http://127.0.0.1:${backendPort}/api/auth/status`
-  const targetUrl = `http://127.0.0.1:${uiPort}`
+  const guardNavigation = (event) => {
+    const url = URL.parse(event.url)
+    if (event.isMainFrame === false) return
+    if (!url || url.origin !== targetUrl || url.protocol !== 'http:') event.preventDefault()
+  }
+  mainWindow.webContents.on('will-navigate', guardNavigation)
+  mainWindow.webContents.on('will-redirect', guardNavigation)
 
   // Wait for backend API and UI to be fully ready
   await waitForServer(backendUrl, 20000)

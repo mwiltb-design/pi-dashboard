@@ -317,8 +317,8 @@ export function useFiles(workspaceRevision: number, editingEnabled: boolean) {
     setNotice('')
     try {
       const result = await mutateJson<FileWriteResult>(`/api/files/content?path=${encodeURIComponent(selectedPath)}`, 'PUT', { content: draft, revision: preview.revision })
-      setPreview(result.file)
-      setDraft(result.file.content ?? '')
+      // A save acknowledges the submitted revision. Keep any typing since submission.
+      setPreview(current => current === preview ? result.file : current)
       setNotice('Saved')
       setError('')
       setRefreshToken((value) => value + 1)

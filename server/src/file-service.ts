@@ -1,4 +1,6 @@
+import { retryFileOperation } from './durable-file.js'
 import { createHash, randomUUID } from 'node:crypto'
+import { preserveWindowsAccess } from './windows-file-access.js'
 import { createWriteStream } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, relative, resolve, sep } from 'node:path'
@@ -197,21 +199,67 @@ export class FileService {
       const info = await stat(absolute)
       if (!info.isFile()) throw new FileAccessError('Path is not a file')
       if (info.size > MAX_PREVIEW_BYTES) throw new FileAccessError('Files larger than 1 MB cannot be edited in the dashboard', 413)
-      const current = await readFile(absolute)
+      if (!(info.mode & 0o222)) throw new FileAccessError('File is read-only', 403)
+      // A real write-intent open checks the caller's effective NTFS rights without truncation.
+      const checkWritable = async () => {
+        const handle = await open(absolute, 'r+')
+        await handle.close()
+      }
+      await retryFileOperation(checkWritable)
+      const current = await retryFileOperation(() => readFile(absolute))
       if (isBinary(current)) throw new FileAccessError('Binary files cannot be edited in the dashboard')
       if (contentRevision(current) !== expectedRevision) throw new FileAccessError('This file changed after you opened it. Refresh before saving.', 409)
 
       const temporary = resolve(dirname(absolute), `.pi-dashboard-${randomUUID()}.tmp`)
+      const bytes = Buffer.from(content as string)
+      let modifiedAt: string
+      let replacing = false
+      let owned = false
       try {
-        await writeFile(temporary, content as string, { flag: 'wx', mode: info.mode })
-        await chmod(temporary, info.mode)
-        if (contentRevision(await readFile(absolute)) !== expectedRevision) throw new FileAccessError('This file changed while it was being saved. Refresh and try again.', 409)
-        await rename(temporary, absolute)
+        const handle = await retryFileOperation(() => open(temporary, 'wx', 0o600))
+        owned = true
+        try {
+          if (process.platform === 'win32') {
+            await preserveWindowsAccess(absolute, temporary).catch(() => {
+              throw new FileAccessError('Cannot preserve Windows file permissions. Original file unchanged.', 403)
+            })
+          }
+          await handle.writeFile(bytes)
+        } finally {
+          await handle.close()
+        }
+        await retryFileOperation(() => chmod(temporary, info.mode))
+        modifiedAt = (await retryFileOperation(() => stat(temporary))).mtime.toISOString()
+        await retryFileOperation(async () => {
+          replacing = false
+          const latest = await checkWritable().then(() => readFile(absolute)).catch((error) => {
+            if (error.code === 'ENOENT') throw new FileAccessError('File removed during save. Refresh before saving.', 409)
+            throw error
+          })
+          if (contentRevision(latest) !== expectedRevision) {
+            throw new FileAccessError('This file changed while it was being saved. Refresh and try again.', 409)
+          }
+          replacing = true
+          await rename(temporary, absolute)
+        }, process.platform === 'win32' ? 8 : 6)
       } catch (error) {
-        await unlink(temporary).catch(() => undefined)
+        if (owned) await retryFileOperation(() => unlink(temporary)).catch(() => undefined)
+        if (replacing && process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+          throw new FileAccessError('Close other programs using this file or check its permissions, then retry.', 423)
+        }
         throw error
       }
-      return { created: false, file: await this.preview(safePath) }
+      // A later external edit must not become the revision of our own save.
+      const binary = isBinary(bytes)
+      return { created: false, file: {
+        path: safePath, name: basename(safePath), size: bytes.length, modifiedAt,
+        content: binary ? null : bytes.toString('utf8'), binary, truncated: false,
+        language: languageFor(safePath), revision: binary ? null : contentRevision(bytes),
+      } }
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EACCES' || error.code === 'EPERM') throw new FileAccessError('Permission denied while saving file', 403)
+      if (error.code === 'EBUSY') throw new FileAccessError('File is busy. Retry the save.', 423)
+      throw error
     })
   }
 
